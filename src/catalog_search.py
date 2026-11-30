@@ -94,6 +94,13 @@ _INSERT_SHAPES = set("ABCDEHKLMOPRSTVW")
 # задний угол — вторая буква кода пластины (CNMG, DCGT); отсекает «SK40», «BT40», «HSK63»
 _ISO_CLEARANCE = set("ABCDEFGNP")
 
+# Известные серии торцевых/насадных фрез (face mill series) — не являются пластинами.
+# Взяты из FACEMILL_INSERT_ARBOR_RULES в compat.py
+_FACEMILL_SERIES = {
+    "BAP", "BAP300R", "BAP400R", "KM", "KM12", "SEHT", "SEKT",
+    "EMR", "RPMT", "M4000", "LNMU", "WNMU",
+}
+
 # Разговорные синонимы: в каталоге пишется одно, покупатель спрашивает другое.
 _WORD_ALIASES = {"барпулер": "барпуллер"}
 
@@ -461,6 +468,24 @@ class Query:
                 self.holder_compat = info
                 self.holder_compat_code = holder_for_inserts
                 self.compat_requested = True
+
+        # НОВОЕ: распознаём серии торцевых/насадных фрез (BAP, KM, EMR, M4000 и т.д.)
+        # чтобы не принять их за коды пластин (например, "BAP 400R 63" -> фреза, а не пластина)
+        if self.family in (None, "insert"):
+            up = self.text.upper()
+            # Сортируем по длине (сначала длиннее), чтобы "BAP400R" сработало раньше "BAP"
+            for series in sorted(_FACEMILL_SERIES, key=len, reverse=True):
+                # Ищем серию как отдельное слово или в начале токена (BAP 400R, KM12, EMR 63)
+                # Допускаем пробел/дефис между буквами и цифрами (BAP 400R -> BAP400R)
+                parts = re.findall(r"[A-Z]+|\d+", series)
+                pattern = r"[\s-]*".join(re.escape(p) for p in parts)
+                if re.search(rf"(?<![A-Z0-9]){pattern}(?![A-Z0-9])", up):
+                    self.family = "mill"
+                    if "face_mill" not in self.category_hints:
+                        self.category_hints.append("face_mill")
+                    # Сохраняем серию для совместимости (facemill_insert_arbor rules)
+                    self.attrs["facemill_series"] = series
+                    break
 
         for cat, pattern in CATEGORY_HINTS.get(self.family or "", []):
             if re.search(pattern, low):
