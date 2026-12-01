@@ -78,6 +78,15 @@ def get_engine() -> ToolAdvisorEngine:
     return engine
 
 
+def get_insert_prefixes() -> set:
+    """Get insert prefixes from the site catalog engine."""
+    eng = get_engine()
+    site_engine = eng.get_site_engine()
+    if site_engine and hasattr(site_engine, '_insert_prefixes'):
+        return site_engine._insert_prefixes
+    return set()
+
+
 @app.on_event("startup")
 async def startup_event():
     """Initialize engine on startup."""
@@ -137,7 +146,7 @@ async def api_search(req: SearchRequest):
     if len(items) == 1:
         item = items[0]
         classification = classify(item.query)
-        q = Query(item.query, eng._insert_prefixes)
+        q = Query(item.query, get_insert_prefixes())
         # Override with classification results
         q.family = classification.group
         if classification.category_target:
@@ -147,7 +156,11 @@ async def api_search(req: SearchRequest):
         if classification.inferred_attrs:
             q.attrs.update(classification.inferred_attrs)
 
-        search_result = eng.search(q.text, limit=req.limit)
+        site_engine = eng.get_site_engine()
+        if site_engine:
+            search_result = site_engine.search(q.text, limit=req.limit)
+        else:
+            search_result = {"products": [], "total_found": 0}
         products = search_result.get("products", [])
         
         # v5: Check for unknown grade and flag needs_iso_selection
@@ -180,7 +193,7 @@ async def api_search(req: SearchRequest):
     batch_results = []
     for item in items:
         classification = classify(item.query)
-        q = Query(item.query, eng._insert_prefixes)
+        q = Query(item.query, get_insert_prefixes())
         q.family = classification.group
         if classification.category_target:
             q.category_target = classification.category_target
@@ -226,45 +239,66 @@ async def api_batch_search(req: BatchSearchRequest):
         return {"mode": "batch", "results": []}
 
     eng = get_engine()
+    site_engine = eng.get_site_engine()
+    insert_prefixes = get_insert_prefixes()
     batch_results = []
 
     for idx, query_text in enumerate(req.queries, 1):
-        classification = classify(query_text)
-        q = Query(query_text, eng._insert_prefixes)
-        q.family = classification.group
-        if classification.category_target:
-            q.category_target = classification.category_target
-        if classification.attrs_hint:
-            q.attrs.update(classification.attrs_hint)
-        if classification.inferred_attrs:
-            q.attrs.update(classification.inferred_attrs)
+        try:
+            classification = classify(query_text)
+            q = Query(query_text, insert_prefixes)
+            q.family = classification.group
+            if classification.category_target:
+                q.category_target = classification.category_target
+            if classification.attrs_hint:
+                q.attrs.update(classification.attrs_hint)
+            if classification.inferred_attrs:
+                q.attrs.update(classification.inferred_attrs)
 
-        search_result = eng.search(query_text, limit=req.limit)
-        products = search_result.get("products", [])
-        
-        # v5: Check for unknown grade
-        needs_iso_selection = False
-        base_code = None
-        for p in products:
-            if p.get("family") == "insert":
-                attrs = p.get("attrs", {})
-                query_grade = q.attrs.get("grade")
-                if query_grade and attrs.get("grade") and query_grade != attrs.get("grade"):
-                    base_code, unknown_grade = split_insert_code_and_grade(query_text)
-                    if unknown_grade and not is_known_qtool_grade(unknown_grade):
-                        needs_iso_selection = True
-                        break
-        
-        batch_results.append({
-            "line_num": idx,
-            "raw_query": query_text,
-            "qty": None,
-            "group": classification.group,
-            "sub_category": classification.category_target.sub_category if classification.category_target else None,
-            "matches": products,
-            "needs_iso_selection": needs_iso_selection,
-            "base_code": base_code,
-        })
+            if site_engine:
+                search_result = site_engine.search(query_text, limit=req.limit)
+            else:
+                search_result = {"products": [], "total_found": 0}
+            products = search_result.get("products", [])
+            
+            # v5: Check for unknown grade
+            needs_iso_selection = False
+            base_code = None
+            for p in products:
+                if p.get("family") == "insert":
+                    attrs = p.get("attrs", {})
+                    query_grade = q.attrs.get("grade")
+                    if query_grade and attrs.get("grade") and query_grade != attrs.get("grade"):
+                        base_code, unknown_grade = split_insert_code_and_grade(query_text)
+                        if unknown_grade and not is_known_qtool_grade(unknown_grade):
+                            needs_iso_selection = True
+                            break
+            
+            batch_results.append({
+                "line_num": idx,
+                "raw_query": query_text,
+                "qty": None,
+                "group": classification.group,
+                "sub_category": classification.category_target.sub_category if classification.category_target else None,
+                "matches": products,
+                "needs_iso_selection": needs_iso_selection,
+                "base_code": base_code,
+            })
+        except Exception as e:
+            # Log error and continue with other items
+            import logging
+            logging.error(f"Error processing query '{query_text}': {e}")
+            batch_results.append({
+                "line_num": idx,
+                "raw_query": query_text,
+                "qty": None,
+                "group": "error",
+                "sub_category": None,
+                "matches": [],
+                "needs_iso_selection": False,
+                "base_code": None,
+                "error": str(e),
+            })
 
     return {"mode": "batch", "results": batch_results}
 
@@ -277,11 +311,22 @@ async def api_refine_search(req: RefineSearchRequest):
     Filters catalog inserts matching base_code by ISO group (P/M/K/N/S/H).
     """
     eng = get_engine()
-    q = Query(req.base_code, eng._insert_prefixes)
+    site_engine = eng.get_site_engine()
+    insert_prefixes = get_insert_prefixes()
+    
+    if not site_engine:
+        return {
+            "matches": [],
+            "base_code": req.base_code,
+            "iso_group": req.iso_group.upper(),
+            "total_found": 0,
+        }
+    
+    q = Query(req.base_code, insert_prefixes)
     q.family = "insert"
     q.attrs["iso_group"] = req.iso_group.upper()
     
-    search_result = eng.search(q.text, limit=req.limit)
+    search_result = site_engine.search(q.text, limit=req.limit)
     products = search_result.get("products", [])
     
     # Filter by ISO group in product attrs
