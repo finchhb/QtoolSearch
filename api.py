@@ -1,0 +1,317 @@
+"""
+FastAPI endpoints for QtoolSearch v5 - Qtool.ru branded interface.
+Provides /api/parse-file, /api/search (single + batch), /api/export-xlsx, /api/search/refine
+"""
+import os
+import re
+import sys
+from typing import List, Optional, Dict, Any
+
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body
+from fastapi.responses import Response
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+# Add project root to path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from src.qtool_search.batch_parser import (
+    parse_uploaded_table,
+    parse_multiline_text,
+    format_items_as_numbered_text,
+    export_batch_results_to_xlsx,
+    BatchItem,
+    split_insert_code_and_grade,
+    is_known_qtool_grade,
+)
+from src.qtool_search.holder_matcher import normalize_holder_code
+
+# Import existing engine and classifier
+from src.classifier.classifier import classify
+from src.classifier.models import ClassificationResult
+from src.catalog_search import CatalogSearchEngine, Query
+from src.engine import ToolAdvisorEngine
+
+
+class SearchRequest(BaseModel):
+    query: str
+    debug: bool = False
+    limit: int = 5
+
+
+class BatchSearchRequest(BaseModel):
+    queries: List[str]
+    debug: bool = False
+    limit: int = 5
+
+
+class ExportRequest(BaseModel):
+    results: List[Dict[str, Any]]
+
+
+# v5: Refine search request for ISO group selection
+class RefineSearchRequest(BaseModel):
+    base_code: str
+    iso_group: str  # P, M, K, N, S, H
+    limit: int = 5
+
+
+app = FastAPI(title="QtoolSearch API", version="5.0.0")
+
+# CORS for Streamlit frontend
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # In production, restrict to Streamlit domain
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Global engine instance
+engine: Optional[ToolAdvisorEngine] = None
+
+
+def get_engine() -> ToolAdvisorEngine:
+    global engine
+    if engine is None:
+        engine = ToolAdvisorEngine()
+    return engine
+
+
+@app.on_event("startup")
+async def startup_event():
+    """Initialize engine on startup."""
+    get_engine()
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"ok": True, "version": "5.0.0"}
+
+
+@app.get("/api/status")
+async def api_status():
+    """Get catalog status."""
+    eng = get_engine()
+    st = eng.get_catalog_stats()
+    return {
+        "total": st["total"],
+        "in_stock": st["in_stock"],
+        "by_family": st.get("by_family") or {},
+        "source": st.get("active_source"),
+        "source_label": st.get("source_label", ""),
+    }
+
+
+@app.post("/api/parse-file")
+async def api_parse_file(file: UploadFile = File(...)):
+    """Parse uploaded Excel/CSV file and return cleaned items."""
+    content = await file.read()
+    try:
+        items = parse_uploaded_table(content, file.filename or "spec.xlsx")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return {
+        "items": [{"index": i.index, "query": i.query, "qty": i.qty} for i in items],
+        "formatted_text": format_items_as_numbered_text(items),
+        "total_count": len(items),
+    }
+
+
+@app.post("/api/search")
+async def api_search(req: SearchRequest):
+    """
+    Search endpoint supporting both single and batch queries.
+    If query contains multiple lines (2+), processes as batch.
+    
+    v5: Strips unknown grade suffixes from insert codes and flags needs_iso_selection.
+    """
+    items = parse_multiline_text(req.query)
+    if not items:
+        return {"mode": "single", "items": [], "total": 0}
+
+    eng = get_engine()
+
+    # Single query
+    if len(items) == 1:
+        item = items[0]
+        classification = classify(item.query)
+        q = Query(item.query, eng._insert_prefixes)
+        # Override with classification results
+        q.family = classification.group
+        if classification.category_target:
+            q.category_target = classification.category_target
+        if classification.attrs_hint:
+            q.attrs.update(classification.attrs_hint)
+        if classification.inferred_attrs:
+            q.attrs.update(classification.inferred_attrs)
+
+        search_result = eng.search(q.text, limit=req.limit)
+        products = search_result.get("products", [])
+        
+        # v5: Check for unknown grade and flag needs_iso_selection
+        needs_iso_selection = False
+        base_code = None
+        for p in products:
+            if p.get("family") == "insert":
+                # Check if the matched item has a grade different from query
+                attrs = p.get("attrs", {})
+                query_grade = q.attrs.get("grade")
+                if query_grade and attrs.get("grade") and query_grade != attrs.get("grade"):
+                    # Try to strip grade from original query
+                    base_code, unknown_grade = split_insert_code_and_grade(item.query)
+                    if unknown_grade and not is_known_qtool_grade(unknown_grade):
+                        needs_iso_selection = True
+                        break
+        
+        return {
+            "mode": "single",
+            "group": classification.root_group if hasattr(classification, 'root_group') else classification.group,
+            "sub_category": classification.category_target.sub_category if classification.category_target else None,
+            "items": products,
+            "total": search_result.get("total_found", 0),
+            "trace": classification.debug_info if req.debug else None,
+            "needs_iso_selection": needs_iso_selection,
+            "base_code": base_code,
+        }
+
+    # Batch query (2+ lines)
+    batch_results = []
+    for item in items:
+        classification = classify(item.query)
+        q = Query(item.query, eng._insert_prefixes)
+        q.family = classification.group
+        if classification.category_target:
+            q.category_target = classification.category_target
+        if classification.attrs_hint:
+            q.attrs.update(classification.attrs_hint)
+        if classification.inferred_attrs:
+            q.attrs.update(classification.inferred_attrs)
+
+        search_result = eng.search(q.text, limit=req.limit)
+        products = search_result.get("products", [])
+        
+        # v5: Check for unknown grade
+        needs_iso_selection = False
+        base_code = None
+        for p in products:
+            if p.get("family") == "insert":
+                attrs = p.get("attrs", {})
+                query_grade = q.attrs.get("grade")
+                if query_grade and attrs.get("grade") and query_grade != attrs.get("grade"):
+                    base_code, unknown_grade = split_insert_code_and_grade(item.query)
+                    if unknown_grade and not is_known_qtool_grade(unknown_grade):
+                        needs_iso_selection = True
+                        break
+        
+        batch_results.append({
+            "line_num": item.index,
+            "raw_query": item.query,
+            "qty": item.qty,
+            "group": classification.group,
+            "sub_category": classification.category_target.sub_category if classification.category_target else None,
+            "matches": products,
+            "needs_iso_selection": needs_iso_selection,
+            "base_code": base_code,
+        })
+
+    return {"mode": "batch", "results": batch_results}
+
+
+@app.post("/api/batch-search")
+async def api_batch_search(req: BatchSearchRequest):
+    """Explicit batch search endpoint with pre-parsed queries."""
+    if not req.queries:
+        return {"mode": "batch", "results": []}
+
+    eng = get_engine()
+    batch_results = []
+
+    for idx, query_text in enumerate(req.queries, 1):
+        classification = classify(query_text)
+        q = Query(query_text, eng._insert_prefixes)
+        q.family = classification.group
+        if classification.category_target:
+            q.category_target = classification.category_target
+        if classification.attrs_hint:
+            q.attrs.update(classification.attrs_hint)
+        if classification.inferred_attrs:
+            q.attrs.update(classification.inferred_attrs)
+
+        search_result = eng.search(query_text, limit=req.limit)
+        products = search_result.get("products", [])
+        
+        # v5: Check for unknown grade
+        needs_iso_selection = False
+        base_code = None
+        for p in products:
+            if p.get("family") == "insert":
+                attrs = p.get("attrs", {})
+                query_grade = q.attrs.get("grade")
+                if query_grade and attrs.get("grade") and query_grade != attrs.get("grade"):
+                    base_code, unknown_grade = split_insert_code_and_grade(query_text)
+                    if unknown_grade and not is_known_qtool_grade(unknown_grade):
+                        needs_iso_selection = True
+                        break
+        
+        batch_results.append({
+            "line_num": idx,
+            "raw_query": query_text,
+            "qty": None,
+            "group": classification.group,
+            "sub_category": classification.category_target.sub_category if classification.category_target else None,
+            "matches": products,
+            "needs_iso_selection": needs_iso_selection,
+            "base_code": base_code,
+        })
+
+    return {"mode": "batch", "results": batch_results}
+
+
+# v5: Refine search endpoint - filter inserts by ISO applicability group
+@app.post("/api/search/refine")
+async def api_refine_search(req: RefineSearchRequest):
+    """Refine insert search by ISO applicability group.
+    
+    Filters catalog inserts matching base_code by ISO group (P/M/K/N/S/H).
+    """
+    eng = get_engine()
+    q = Query(req.base_code, eng._insert_prefixes)
+    q.family = "insert"
+    q.attrs["iso_group"] = req.iso_group.upper()
+    
+    search_result = eng.search(q.text, limit=req.limit)
+    products = search_result.get("products", [])
+    
+    # Filter by ISO group in product attrs
+    filtered = []
+    for p in products:
+        attrs = p.get("attrs", {})
+        p_iso = str(attrs.get("iso_group") or "").upper()
+        p_secondary = str(attrs.get("secondary_iso") or "").upper()
+        if p_iso == req.iso_group.upper() or req.iso_group.upper() in p_secondary:
+            filtered.append(p)
+    
+    return {
+        "matches": filtered[:req.limit],
+        "base_code": req.base_code,
+        "iso_group": req.iso_group.upper(),
+        "total_found": len(filtered),
+    }
+
+
+@app.post("/api/export-xlsx")
+async def api_export_xlsx(payload: ExportRequest):
+    """Export batch results to Excel file."""
+    xlsx_bytes = export_batch_results_to_xlsx(payload.results)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=qtool_spec_result.xlsx"},
+    )
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8001)

@@ -1,7 +1,14 @@
 # Основное приложение (app.py) работает на 100% стандартной библиотеке Python и НЕ требует внешних библиотек!
 # openpyxl нужен ТОЛЬКО для import_docs.py (импорт методичек компании из .xlsx).
 # Если файла нет, import_docs.py попросит установить: pip install openpyxl
-# openpyxl>=3.1
-#
+openpyxl>=3.1
+
+# FastAPI + Streamlit для v4 (пакетный парсинг и новый UI)
+fastapi>=0.109.0
+uvicorn>=0.27.0
+streamlit>=1.30.0
+pandas>=2.1.0
+python-multipart>=0.0.9
+
 # Опционально: альтернативная версия на Streamlit (сейчас не используется).
 # streamlit>=1.30.0

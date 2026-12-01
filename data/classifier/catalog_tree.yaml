@@ -1,0 +1,440 @@
+catalog_tree:
+  frezy:
+    root_group: "Фрезы"
+    url_prefixes: ["/frezy/"]
+    exclude_prefixes: ["/zapasnye-chasti-dlya-derzhavok-i-frez/"]
+    fallback_prefixes: ["/frezy/"]
+    leaves:
+      trekhstoronnie_napaynye:
+        name: "Фрезы трехсторонние с твердосплавными напайными пластинами"
+        url_prefixes: ["/frezy/frezy-trekhstoronnie-s-tverdosplavnymi-napaynymi-plastinami/"]
+        triggers: ["трехсторонняя фреза", "фреза трехсторонняя", "3-х сторонняя фреза", "трехсторонние фрезы"]
+        default_attrs: {construction: "напайные", iso_group: "K"}
+        clarification_hints: ["Уточните ширину фрезы (B)", "Уточните посадочный диаметр (d)", "Уточните марку сплава (ВК8, Т5К10, Р6М5)"]
+      kontsevye_monolit:
+        name: "Фрезы концевые монолитные твердосплавные"
+        url_prefixes: ["/frezy/frezy-monolitnye-tverdosplavnye/frezy-kontsevye/"]
+        triggers: ["концевая фреза", "фреза концевая", "твердосплавная фреза", "концевые фрезы"]
+        default_attrs: {construction: "монолитная", material: "твердый сплав"}
+        clarification_hints: ["Уточните диаметр", "Уточните длину", "Уточните число зубьев (2F, 3F, 4F)", "Уточните тип обработки (черновая/получистовая/чистовая)"]
+      kontsevye_smennye:
+        name: "Фрезы концевые со сменными пластинами"
+        url_prefixes: ["/frezy/frezy-so-smennymi-plastinami/kontsevye-frezy/"]
+        triggers: ["концевая фреза со сменными", "фреза концевая под пластины", "концевая фреза под пластину"]
+        default_attrs: {construction: "сменные пластины"}
+        clarification_hints: ["Уточните диаметр", "Уточните тип пластины (APMT, RPMT и т.д.)", "Уточните число зубьев"]
+      diskovye_smennye:
+        name: "Фрезы дисковые со сменными пластинами"
+        url_prefixes: ["/frezy/frezy-so-smennymi-plastinami/diskovye-frezy/"]
+        triggers: ["дисковая фреза со сменными", "дисковая фреза под пластины", "дисковые фрезы под пластину"]
+        default_attrs: {construction: "сменные пластины"}
+        clarification_hints: ["Уточните диаметр", "Уточните ширину (толщину)", "Уточните посадочный диаметр", "Уточните тип пластины"]
+      diskovye_otreznye:
+        name: "Фрезы дисковые отрезные"
+        url_prefixes: ["/frezy/frezy-diskovye-otreznye/"]
+        triggers: ["отрезная фреза", "фреза отрезная", "дисковая отрезная", "отрезные фрезы"]
+        default_attrs: {construction: "отрезная"}
+        clarification_hints: ["Уточните диаметр", "Уточните ширину (толщину)", "Уточните посадочный диаметр", "Уточните марку сплава"]
+      tortsovye:
+        name: "Торцевые насадные фрезы"
+        url_prefixes: ["/frezy/frezy-so-smennymi-plastinami/tortsevye-nasadnye-frezy/"]
+        category_names: ["face_mill"]
+        triggers: ["торцевая фреза", "фреза торцевая", "насадная фреза", "торцевые фрезы", "насадные фрезы", "корпус фрезы", "корпусная фреза", "фреза под"]
+        default_attrs: {construction: "торцевая/насадная"}
+        clarification_hints: ["Уточните диаметр", "Уточните посадочный диаметр", "Уточните тип пластины", "Уточните число зубьев"]
+      t_obraznye_napaynye:
+        name: "Фрезы для Т-образных пазов с твердосплавными напайными пластинами"
+        url_prefixes: ["/frezy/frezy-dlya-t-obraznykh-pazov-s-tverdosplavnymi-napaynymi-plastinami/"]
+        triggers: ["т-образная фреза", "фреза для т-образных пазов", "шпоночная пазовая", "шпоночная фреза"]
+        default_attrs: {construction: "напайные", flutes2: true}
+        clarification_hints: ["Уточните диаметр", "Уточните ширину паза", "Уточните марку сплава"]
+      rezbofrezy:
+        name: "Резьбофрезы"
+        url_prefixes: ["/frezy/rezbofrezy/"]
+        triggers: ["резьбофреза", "резьбовая фреза", "резьбофрезы"]
+        default_attrs: {}
+        clarification_hints: ["Уточните диаметр", "Уточните шаг резьбы", "Уточните профиль резьбы"]
+      borfrezy:
+        name: "Борфрезы твердосплавные"
+        url_prefixes: ["/frezy/borfrezy-tverdosplavnye/"]
+        triggers: ["борфреза", "бор-фреза", "шарошка", "борфрезы"]
+        default_attrs: {material: "твердый сплав"}
+        clarification_hints: ["Уточните диаметр", "Уточните форму (сфера/конус/цилиндр)"]
+
+  plastiny:
+    root_group: "Пластины твердосплавные"
+    url_prefixes: ["/plastiny/"]
+    fallback_prefixes: ["/plastiny/"]
+    leaves:
+      tochenie:
+        name: "Пластины для точения"
+        url_prefixes: ["/plastiny/plastiny-dlya-tocheniya/"]
+        triggers: ["токарная пластина", "пластина для точения", "пластины для точения"]
+        default_attrs: {}
+        clarification_hints: ["Уточните форму (C/D/V/W/T/S/R)", "Уточните размер (09, 12, 16)", "Уточните радиус", "Уточните марку сплава/покрытие"]
+      frezovanie:
+        name: "Пластины для фрез"
+        url_prefixes: ["/plastiny/plastiny-dlya-frez/"]
+        triggers: ["фрезерная пластина", "пластина для фрез", "пластина для фрезы", "пл под фрезу"]
+        default_attrs: {}
+        clarification_hints: ["Уточните тип (APMT, RPMT, SEKT, LNMU и т.д.)", "Уточните размер", "Уточните марку сплава/покрытие"]
+      sverlenie:
+        name: "Пластины для сверл"
+        url_prefixes: ["/plastiny/plastiny-dlya-sverl/"]
+        triggers: ["пластина для сверла", "пластина для сверл", "пл под сверло"]
+        default_attrs: {}
+        clarification_hints: ["Уточните тип (SPMX, WCMT, XDLT и т.д.)", "Уточните размер", "Уточните марку сплава"]
+      rezba:
+        name: "Резьбовые пластины"
+        url_prefixes: ["/plastiny/rezbovye-plastiny/"]
+        triggers: ["резьбовая пластина", "пластина резьбовая", "пл резьбовая"]
+        default_attrs: {}
+        clarification_hints: ["Уточните профиль (метрическая/дюймовая/трубная)", "Уточните шаг", "Уточните размер", "Уточните марку сплава"]
+      otreznye:
+        name: "Отрезные и канавочные пластины"
+        url_prefixes: ["/plastiny/otreznye-i-kanavochnye-plastiny/"]
+        triggers: ["отрезная пластина", "канавочная пластина", "пл отрезная", "пл канавочная"]
+        default_attrs: {}
+        clarification_hints: ["Уточните ширину канавки", "Уточните размер", "Уточните марку сплава/покрытие"]
+
+  zapchasti:
+    root_group: "Запчасти для державок и фрез"
+    url_prefixes: ["/zapasnye-chasti-dlya-derzhavok-i-frez/"]
+    fallback_prefixes: ["/zapasnye-chasti-dlya-derzhavok-i-frez/"]
+    leaves:
+      klyuchi:
+        name: "Ключи"
+        url_prefixes: ["/zapasnye-chasti-dlya-derzhavok-i-frez/klyuchi/"]
+        triggers: ["ключ для державки", "ключ для фрезы", "ключ torx", "винт для пластины"]
+        default_attrs: {}
+        clarification_hints: ["Уточните тип (Torx/шестигранник)", "Уточните размер (T6, T8, T15, T20, 3мм, 4мм)"]
+      vinty:
+        name: "Винты"
+        url_prefixes: ["/zapasnye-chasti-dlya-derzhavok-i-frez/vinty/"]
+        triggers: ["винт крепления пластины", "винт для державки", "винт для фрезы", "винт пластины"]
+        default_attrs: {}
+        clarification_hints: ["Уточните размер резьбы (M2.5, M3, M3.5, M4, M5)", "Уточните длину"]
+
+  derzhavki:
+    root_group: "Державки и резцы"
+    url_prefixes: ["/derzhavki/"]
+    fallback_prefixes: ["/derzhavki/"]
+    leaves:
+      naruzhnye:
+        name: "Державки для наружного точения"
+        url_prefixes: ["/derzhavki/derzhavki-dlya-naruzhnogo-tocheniya/"]
+        category_names: ["holder_external"]
+        triggers: ["наружная державка", "державка наружная", "внешняя державка", "державка наруж"]
+        default_attrs: {kind: "external"}
+        clarification_hints: ["Уточните код державки (PCLNR, DCLNR и т.д.)", "Уточните сечение (1616, 2020, 2525)", "Уточните размер пластины (09, 12, 16)"]
+      vnutrennie:
+        name: "Державки для внутреннего точения"
+        url_prefixes: ["/derzhavki/derzhavki-dlya-vnutrennego-tocheniya/"]
+        category_names: ["holder_internal"]
+        triggers: ["расточная державка", "державка расточная", "внутренняя державка", "державка внутр", "борштанг"]
+        default_attrs: {kind: "internal", shank_round: true}
+        clarification_hints: ["Уточните код державки (SCLCR, PCLNR и т.д.)", "Уточните диаметр хвоста (16, 20, 25, 32, 40)", "Уточните размер пластины (06, 09, 12)"]
+      kanavochnye:
+        name: "Державки для обработки канавок и отрезки"
+        url_prefixes: ["/derzhavki/derzhavki-dlya-obrabotki-kanavok-i-otrezki/"]
+        triggers: ["канавочная державка", "державка канавочная", "отрезная державка"]
+        default_attrs: {kind: "grooving"}
+        clarification_hints: ["Уточните код державки", "Уточните сечение/диаметр", "Уточните ширину канавки"]
+      rezbofrezy:
+        name: "Державки резьбовые"
+        url_prefixes: ["/derzhavki/derzhavki-rezbofrezy/"]
+        triggers: ["резьбовая державка", "державка резьбовая"]
+        default_attrs: {kind: "threading"}
+        clarification_hints: ["Уточните код державки", "Уточните профиль резьбы", "Уточните сечение/диаметр"]
+      mini:
+        name: "Минирезцы и державки для них"
+        url_prefixes: ["/derzhavki/minireztsy/", "/derzhavki/derzhateli-minirezcov/"]
+        triggers: ["минирезец", "минирезцы", "державка для минирезец"]
+        default_attrs: {kind: "mini"}
+        clarification_hints: ["Уточните код (NG, KG и т.д.)", "Уточните диаметр хвоста"]
+
+  sverla:
+    root_group: "Сверла"
+    url_prefixes: ["/sverla/"]
+    fallback_prefixes: ["/sverla/"]
+    leaves:
+      tverdosplavnye:
+        name: "Твердосплавные сверла"
+        url_prefixes: ["/sverla/tverdosplavnye-sverla/"]
+        triggers: ["твердосплавное сверло", "сверло твердосплавное", "VHM сверло", "сверло тв. спл."]
+        default_attrs: {material: "твердый сплав"}
+        clarification_hints: ["Уточните диаметр", "Уточните класс длины (3D, 5D, 8D)", "Уточните тип хвостовика (цилиндрический/Weldon)"]
+      hss:
+        name: "Сверла по металлу HSS"
+        url_prefixes: ["/sverla/sverla-po-metallu/"]
+        triggers: ["сверло hss", "сверло по металлу", "р6м5", "p6m5", "хсс сверло"]
+        default_attrs: {material: "HSS"}
+        clarification_hints: ["Уточните диаметр", "Уточните класс длины", "Уточните тип хвостовика"]
+      smennye:
+        name: "Сверла со сменными пластинами/головками"
+        url_prefixes: ["/sverla/sverla-so-smennymi-plastinami/"]
+        triggers: ["сверло со сменными", "сверло под пластину", "корпус сверла", "головка сверла"]
+        default_attrs: {construction: "сменные пластины"}
+        clarification_hints: ["Уточните диаметр", "Уточните тип пластины/головки", "Уточните класс длины"]
+      centrovye:
+        name: "Центровочные сверла"
+        url_prefixes: ["/sverla/centrovye-sverla/"]
+        triggers: ["центровочное сверло", "сверло центровочное", "центровка"]
+        default_attrs: {drill_kind: "center"}
+        clarification_hints: ["Уточните диаметр", "Уточните угол (60°, 90°, 120°)"]
+      koronnate:
+        name: "Корончатые сверла"
+        url_prefixes: ["/sverla/koronchatye-sverla/"]
+        triggers: ["корончатое сверло", "коронка", "сверло корончатое"]
+        default_attrs: {drill_kind: "crown"}
+        clarification_hints: ["Уточните диаметр", "Уточните глубину/длину"]
+
+  metchiki:
+    root_group: "Метчики"
+    url_prefixes: ["/metchiki/"]
+    fallback_prefixes: ["/metchiki/"]
+    leaves:
+      metricheskie:
+        name: "Метчики метрические"
+        url_prefixes: ["/metchiki/metricheskie/"]
+        triggers: ["метчик метрический", "метчик м", "метрический метчик"]
+        default_attrs: {thread_type: "metric"}
+        clarification_hints: ["Уточните резьбу (M3, M4, M5, M6, M8, M10, M12, M16, M20)", "Уточните шаг", "Уточните тип (сквозной/гаечный/раскатной)"]
+      trubnye:
+        name: "Метчики трубные (G)"
+        url_prefixes: ["/metchiki/trubnye/"]
+        triggers: ["метчик трубной", "метчик G", "трубный метчик"]
+        default_attrs: {thread_type: "pipe"}
+        clarification_hints: ["Уточните резьбу (G1/8, G1/4, G3/8, G1/2)"]
+      raskatnye:
+        name: "Метчики раскатные"
+        url_prefixes: ["/metchiki/raskatnye/"]
+        triggers: ["метчик раскатной", "раскатной метчик", "раскатник"]
+        default_attrs: {tap_kind: "forming"}
+        clarification_hints: ["Уточните резьбу", "Уточните класс точности"]
+
+  osnastka:
+    root_group: "Оснастка и крепеж"
+    url_prefixes: ["/osnastka/"]
+    fallback_prefixes: ["/osnastka/"]
+    leaves:
+      cangi:
+        name: "Цанги"
+        url_prefixes: ["/osnastka/cangi/"]
+        category_names: ["collet"]
+        triggers: ["цанга", "ER цанга", "коллет", "набор цанг"]
+        default_attrs: {}
+        clarification_hints: ["Уточните серию (ER16, ER20, ER25, ER32, ER40)", "Уточните диаметр зажима"]
+      patrone:
+        name: "Патроны и оправки"
+        url_prefixes: ["/osnastka/patrony/"]
+        triggers: ["патрон", "оправка", "чак", "chuck"]
+        default_attrs: {}
+        clarification_hints: ["Уточните конус (BT40, BT50, SK40, SK50, HSK63)", "Уточните тип (Weldon, ER, гидравлик, термоусадка)", "Уточните диаметр зажима"]
+      derzhateli_osevogo:
+        name: "Держатели осевого инструмента"
+        url_prefixes: ["/osnastka/derzhateli-osevogo-instrumenta/"]
+        category_names: ["tool_holder"]
+        triggers: ["держатель осевого", "держатель осевой", "SBHA", "держатель для сверла"]
+        default_attrs: {}
+        clarification_hints: ["Уточните серию (SBHA, гидравлик, термоусадка)", "Уточните диаметр хвостовика инструмента", "Уточните диаметр шанка держателя"]
+      vtulki:
+        name: "Втулки переходные"
+        url_prefixes: ["/osnastka/vtulki-perehodnye/"]
+        triggers: ["втулка переходная", "переходник морзе", "втулка морзе"]
+        default_attrs: {}
+        clarification_hints: ["Уточните Морзе (например 2/1, 3/2)", "Уточните наличие лапки"]
+      kulachki:
+        name: "Кулачки"
+        url_prefixes: ["/osnastka/kulachki/"]
+        triggers: ["кулачки", "кулачок", "челюсти"]
+        default_attrs: {}
+        clarification_hints: ["Уточните серию патрона (К11, К16 и т.д.)", "Уточните размер (например 400, 500)"]
+      tiski:
+        name: "Тиски"
+        url_prefixes: ["/osnastka/tiski/"]
+        triggers: ["тиски", "машинные тиски"]
+        default_attrs: {}
+        clarification_hints: ["Уточните размер шпоночного паза", "Уточните ширину зажима"]
+      prizhimy:
+        name: "Прижимы и прихваты"
+        url_prefixes: ["/osnastka/prizhimy-i-prihvaty/"]
+        triggers: ["прижим", "прихват", "комплект прижимов"]
+        default_attrs: {}
+        clarification_hints: ["Уточните паз стола (14, 16, 18, 20, 22 мм)"]
+      izmeritelnye:
+        name: "Измерительные инструменты"
+        url_prefixes: ["/osnastka/izmeritelnye-instrumenty/"]
+        triggers: ["штанген", "микрометр", "нутромер", "калибр", "индикатор", "линейка"]
+        default_attrs: {}
+        clarification_hints: ["Уточните тип (штанген/микрометр/нутромер/калибр)", "Уточните предел измерений", "Уточните точность"]
+
+  izmeritelnye:
+    root_group: "Измерительный инструмент"
+    url_prefixes: ["/izmeritelnye-instrumenty/"]
+    fallback_prefixes: ["/izmeritelnye-instrumenty/"]
+    leaves:
+      shhtangen:
+        name: "Штангенциркули"
+        url_prefixes: ["/izmeritelnye-instrumenty/shtangentsirkuli/"]
+        triggers: ["штанген", "штангенциркуль"]
+        default_attrs: {}
+        clarification_hints: ["Уточните предел (150, 200, 300 мм)", "Уточните точность (0.01, 0.02, 0.05 мм)"]
+      mikrometry:
+        name: "Микрометры"
+        url_prefixes: ["/izmeritelnye-instrumenty/mikrometry/"]
+        triggers: ["микрометр", "микрометры"]
+        default_attrs: {}
+        clarification_hints: ["Уточните предел (0-25, 25-50, 50-75 мм)", "Уточните тип (рычажный/карочный/трубный)"]
+      nutromery:
+        name: "Нутромеры"
+        url_prefixes: ["/izmeritelnye-instrumenty/nutromery/"]
+        triggers: ["нутромер", "нутромеры"]
+        default_attrs: {}
+        clarification_hints: ["Уточните диапазон (6-10, 10-18, 18-35 мм)", "Уточните глубину измерения"]
+      kalibry:
+        name: "Калибры"
+        url_prefixes: ["/izmeritelnye-instrumenty/kalibry/"]
+        triggers: ["калибр", "калибр-пробка", "калибры"]
+        default_attrs: {}
+        clarification_hints: ["Уточните тип (пробка/кольцо/нитка)", "Уточните номинал и допуск (H7, h6 и т.д.)"]
+      indikatory:
+        name: "Индикаторы"
+        url_prefixes: ["/izmeritelnye-instrumenty/indikatory/"]
+        triggers: ["индикатор", "часовой индикатор", "индикаторы"]
+        default_attrs: {}
+        clarification_hints: ["Уточните предел хода (0-3, 0-5, 0-10 мм)", "Уточните шаг деления (0.01, 0.001 мм)"]
+
+  rezkovoe:
+    root_group: "Резьбовое и отрезное"
+    url_prefixes: ["/rezbovoe-i-otreznoe/"]
+    fallback_prefixes: ["/rezbovoe-i-otreznoe/"]
+    leaves:
+      plashki:
+        name: "Плашки"
+        url_prefixes: ["/rezbovoe-i-otreznoe/plashki/"]
+        triggers: ["плашка", "резьбовая плашка", "плашка резьбовая"]
+        default_attrs: {}
+        clarification_hints: ["Уточните резьбу (M3-M20, G1/8-G1)", "Уточните тип (круговая/шестигранник)"]
+      otreznye_lezeviya:
+        name: "Отрезные лезвия и блоки"
+        url_prefixes: ["/rezbovoe-i-otreznoe/otreznye-lezeviya-i-bloki/"]
+        triggers: ["отрезное лезвие", "лезвие отрезное", "блок отрезной"]
+        default_attrs: {}
+        clarification_hints: ["Уточните ширину", "Уточните форму/размер", "Уточните марку сплава"]
+
+  # Additional groups from site
+  stoly:
+    root_group: "Столы и аксессуары"
+    url_prefixes: ["/stoly-dlya-stankov/"]
+    fallback_prefixes: ["/stoly-dlya-stankov/"]
+    leaves:
+      stoly_frezernye:
+        name: "Столы для фрезерных станков"
+        url_prefixes: ["/stoly-dlya-stankov/frezernye/"]
+        triggers: ["стол для фрезерного", "фрезерный стол", "перевертный стол"]
+        default_attrs: {}
+        clarification_hints: ["Уточните размер стола", "Уточните тип (перевертной/индексирующий/деление)"]
+      stoly_zatochnye:
+        name: "Столы для заточных станков"
+        url_prefixes: ["/stoly-dlya-stankov/zatochnye/"]
+        triggers: ["стол для заточного", "заточный стол"]
+        default_attrs: {}
+        clarification_hints: ["Уточните диаметр/размер", "Уточните тип"]
+
+  vrashchayushchiesya_centry:
+    root_group: "Вращающиеся центры"
+    url_prefixes: ["/vrashchayushchiesya-centry/"]
+    fallback_prefixes: ["/vrashchayushchiesya-centry/"]
+    leaves:
+      centry:
+        name: "Вращающиеся центры для токарных станков"
+        url_prefixes: ["/vrashchayushchiesya-centry/dlya-tokarnykh/"]
+        triggers: ["вращающийся центр", "центр вращающийся", "живой центр"]
+        default_attrs: {}
+        clarification_hints: ["Уточните Морзе (МК2, МК3, МК4, МК5, МК6)", "Уточните тип (легкий/средний/тяжелый/втулочный)"]
+
+  pcbn_pcd:
+    root_group: "Пластины с напайками PCBN/PCD"
+    url_prefixes: ["/plastiny-s-napaykami-pcbn-pcd/"]
+    fallback_prefixes: ["/plastiny-s-napaykami-pcbn-pcd/"]
+    leaves:
+      pcbn_pcd:
+        name: "Пластины с напайками PCBN/PCD"
+        url_prefixes: ["/plastiny-s-napaykami-pcbn-pcd/"]
+        triggers: ["pcbn", "pcd", "кубический нитрид бора", "алмазная пластина", "cbn пластина"]
+        default_attrs: {material: "PCBN/PCD"}
+        clarification_hints: ["Уточните форму (C/D/V/W/T/S/R)", "Уточните размер", "Уточните радиус"]
+
+  rastochnye_sistemy:
+    root_group: "Расточные системы"
+    url_prefixes: ["/rastochnye-sistemy/"]
+    fallback_prefixes: ["/rastochnye-sistemy/"]
+    leaves:
+      golovki_kartridji:
+        name: "Головки, картриджи и держатели пластин"
+        url_prefixes: ["/rastochnye-sistemy/golovki-kartridzhi-derzhateli/"]
+        triggers: ["расточная головка", "картридж", "держатель пластины для расточки"]
+        default_attrs: {}
+        clarification_hints: ["Уточните тип (тонкая/глубокая/крупная)", "Уточните диаметр", "Уточните размер пластины"]
+      patrone_dlya_golovok:
+        name: "Патроны для расточных головок"
+        url_prefixes: ["/rastochnye-sistemy/patrony-dlya-golovok/"]
+        triggers: ["патрон для расточной", "расточный патрон"]
+        default_attrs: {}
+        clarification_hints: ["Уточните конус", "Уточните диаметр зажима"]
+
+  aksessuary_stanochnye:
+    root_group: "Аксессуары станочные"
+    url_prefixes: ["/aksessuary-stanochnye/"]
+    fallback_prefixes: ["/aksessuary-stanochnye/"]
+    leaves:
+      rukoniy_slesarny:
+        name: "Ручной и слесарный инструмент"
+        url_prefixes: ["/aksessuary-stanochnye/ruchnoy-slesarny/"]
+        triggers: ["ключи", "клещи", "отвертки", "молотки", "набор инструментов"]
+        default_attrs: {}
+        clarification_hints: ["Уточните тип инструмента", "Уточните размер/набор"]
+      krepezh:
+        name: "Крепеж"
+        url_prefixes: ["/aksessuary-stanochnye/krepezh/"]
+        triggers: ["болт", "гайка", "шайба", "шплинт", "винт", "крепеж"]
+        default_attrs: {}
+        clarification_hints: ["Уточните стандарт (DIN/ISO/GOST)", "Уточните размер резьбы", "Уточните класс прочности"]
+      sostavlyayushchie:
+        name: "Сопроводительные материалы"
+        url_prefixes: ["/aksessuary-stanochnye/smazki-sozhi/"]
+        triggers: ["смазка", "сОЖ", "ОСЖ", "хладоноситель", "масло", "паста"]
+        default_attrs: {}
+        clarification_hints: ["Уточните тип (эмульсия/масло/паста/аэрозоль)", "Уточните объем/упаковку"]
+
+  pilы:
+    root_group: "Пилы и диски"
+    url_prefixes: ["/pily-i-diski/"]
+    fallback_prefixes: ["/pily-i-diski/"]
+    leaves:
+      pily_tverdosplavnye:
+        name: "Пилы твердосплавные"
+        url_prefixes: ["/pily-i-diski/tverdosplavnye/"]
+        triggers: ["пила твердосплавная", "диск пильный твердый сплав", "пила тв. спл."]
+        default_attrs: {material: "твердый сплав"}
+        clarification_hints: ["Уточните диаметр", "Уточните толщину", "Уточните посадочный диаметр", "Уточните число зубьев"]
+      lezeviya_otreznye:
+        name: "Лезвия отрезные"
+        url_prefixes: ["/pily-i-diski/otreznye-lezeviya/"]
+        triggers: ["лезвие отрезное", "отрезное лезвие", "блок отрезной"]
+        default_attrs: {}
+        clarification_hints: ["Уточните ширину", "Уточните форму/размер", "Уточните марку сплава"]
+
+  # Metricheskie_raskladki for backward compat
+  metric_groups:
+    root_group: "Прочее"
+    url_prefixes: ["/"]
+    fallback_prefixes: ["/"]
+    leaves:
+      other:
+        name: "Другое"
+        url_prefixes: ["/"]
+        triggers: []
+        default_attrs: {}
+        clarification_hints: []

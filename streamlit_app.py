@@ -1,0 +1,755 @@
+"""
+Streamlit UI for QtoolSearch v4 - Qtool.ru branded interface.
+Features: resizable textarea, file uploader, auto-formatting, batch export.
+"""
+import streamlit as st
+import requests
+import io
+from typing import List, Dict, Any
+
+# Import batch parser for local processing
+from src.qtool_search.batch_parser import (
+    parse_uploaded_table,
+    parse_multiline_text,
+    format_items_as_numbered_text,
+    export_batch_results_to_xlsx,
+)
+
+# Page config
+st.set_page_config(
+    page_title="QtoolSearch — Умный подбор инструмента",
+    page_icon="🛠️",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+# API base URL (can be overridden via env var or secrets)
+try:
+    API_BASE = st.secrets.get("API_BASE", "http://localhost:8001")
+except:
+    API_BASE = "http://localhost:8001"
+
+
+# ─── CSS: Qtool.ru фирменный стиль ───
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+:root {
+    --bg-page: #F4F6F9;
+    --bg-header: #132238;
+    --brand-orange: #FF5A00;
+    --brand-orange-hover: #E04E00;
+    --brand-blue: #1D4ED8;
+    --border-color: #CBD5E1;
+    --text-primary: #111827;
+    --text-secondary: #475569;
+}
+
+/* Global fonts */
+html, body, [class*="css"] {
+    font-family: 'Golos Text', sans-serif !important;
+    background-color: var(--bg-page);
+}
+
+/* Hide default Streamlit header */
+header[data-testid="stHeader"] {
+    background-color: var(--bg-header) !important;
+    border-bottom: 3px solid var(--brand-orange);
+}
+#MainMenu {visibility: hidden;}
+footer {visibility: hidden;}
+
+/* Qtool banner */
+.qtool-banner {
+    background-color: #132238;
+    color: #FFFFFF;
+    padding: 16px 24px;
+    border-radius: 8px;
+    border-bottom: 3px solid #FF5A00;
+    margin-bottom: 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.qtool-banner h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+.qtool-banner span.accent {
+    color: #FF5A00;
+}
+.qtool-banner .sub {
+    font-size: 13px;
+    color: #CBD5E1;
+    margin-top: 4px;
+}
+.qtool-banner a {
+    color: #FF5A00 !important;
+    text-decoration: none;
+    font-size: 13px;
+}
+.qtool-banner a:hover {
+    text-decoration: underline;
+}
+
+/* Textarea - resizable, larger */
+div[data-testid="stTextArea"] textarea {
+    font-family: 'Golos Text', sans-serif !important;
+    font-size: 15px !important;
+    line-height: 1.55 !important;
+    background-color: #FFFFFF !important;
+    border: 2px solid #CBD5E1 !important;
+    border-radius: 8px !important;
+    padding: 14px 16px !important;
+    resize: vertical !important;
+    min-height: 135px !important;
+}
+div[data-testid="stTextArea"] textarea:focus {
+    border-color: #FF5A00 !important;
+    box-shadow: 0 0 0 2px rgba(255, 90, 0, 0.15) !important;
+}
+div[data-testid="stTextArea"] label {
+    font-size: 13px !important;
+    color: var(--text-secondary) !important;
+    font-weight: 500 !important;
+}
+
+/* Primary button - Qtool orange */
+div.stButton > button[kind="primary"] {
+    background-color: #FF5A00 !important;
+    border-color: #FF5A00 !important;
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
+    padding: 0.55rem 1.5rem !important;
+    border-radius: 6px !important;
+    font-family: 'Golos Text', sans-serif !important;
+    font-size: 14px !important;
+}
+div.stButton > button[kind="primary"]:hover {
+    background-color: #E04E00 !important;
+    border-color: #E04E00 !important;
+}
+
+/* Secondary buttons */
+div.stButton > button:not([kind="primary"]) {
+    background-color: #FFFFFF !important;
+    border: 1px solid #CBD5E1 !important;
+    color: var(--text-primary) !important;
+    font-weight: 500 !important;
+    padding: 0.5rem 1rem !important;
+    border-radius: 6px !important;
+    font-family: 'Golos Text', sans-serif !important;
+    font-size: 13px !important;
+}
+div.stButton > button:not([kind="primary"]):hover {
+    background-color: #F4F6F9 !important;
+    border-color: #94A3B8 !important;
+}
+
+/* File uploader */
+div[data-testid="stFileUploader"] {
+    background-color: #FFFFFF !important;
+    border: 2px dashed #CBD5E1 !important;
+    border-radius: 8px !important;
+    padding: 16px !important;
+}
+div[data-testid="stFileUploader"]:hover {
+    border-color: #FF5A00 !important;
+}
+div[data-testid="stFileUploader"] label {
+    color: var(--text-secondary) !important;
+    font-size: 13px !important;
+}
+
+/* Checkbox */
+div[data-testid="stCheckbox"] label {
+    font-size: 13px !important;
+    color: var(--text-secondary) !important;
+}
+
+/* Product card */
+.product-card {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 14px 18px;
+    margin-bottom: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    align-items: flex-start;
+}
+.product-card:hover {
+    border-color: #94A3B8;
+}
+.product-main {
+    flex: 1;
+    min-width: 280px;
+}
+.product-name {
+    font-weight: 600;
+    font-size: 15px;
+    color: var(--text-primary);
+    margin-bottom: 4px;
+}
+.product-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+}
+.mono-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12.5px;
+    background: #EAEFF5;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-weight: 600;
+    color: #111827;
+    white-space: nowrap;
+}
+.product-price {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 16px;
+    font-weight: 700;
+    color: #132238;
+    white-space: nowrap;
+}
+.product-stock {
+    font-size: 12.5px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+.stock-ok { background: #DCFCE7; color: #166534; }
+.stock-low { background: #FEF3C7; color: #92400E; }
+.stock-none { background: #FEE2E2; color: #991B1B; }
+
+/* Intent pill */
+.intent-pill {
+    background: #EFF6FF;
+    border: 1px solid #BFDBFE;
+    border-left: 4px solid #1D4ED8;
+    padding: 10px 16px;
+    border-radius: 6px;
+    margin: 14px 0;
+    font-size: 14px;
+    color: #1E40AF;
+}
+
+/* Batch results table */
+.batch-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+.batch-table th {
+    background: #132238;
+    color: #FFFFFF;
+    font-weight: 600;
+    padding: 10px 12px;
+    text-align: left;
+    font-family: 'Golos Text', sans-serif;
+}
+.batch-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #E5E7EB;
+    color: var(--text-primary);
+}
+.batch-table tr:hover td {
+    background: #F9FAFC;
+}
+.batch-table .mono {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12.5px;
+}
+
+/* Section headers */
+.section-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #132238;
+    margin: 24px 0 12px 0;
+    padding-bottom: 8px;
+    border-bottom: 2px solid #FF5A00;
+    display: inline-block;
+}
+
+/* Download button */
+div[data-testid="stDownloadButton"] > button {
+    background-color: #132238 !important;
+    border-color: #132238 !important;
+    color: #FFFFFF !important;
+}
+div[data-testid="stDownloadButton"] > button:hover {
+    background-color: #0D1A2A !important;
+    border-color: #0D1A2A !important;
+}
+
+/* Expander */
+details summary {
+    font-weight: 600 !important;
+    color: var(--text-primary) !important;
+}
+
+/* Metric cards */
+div[data-testid="metric-container"] {
+    background: #FFFFFF !important;
+    border: 1px solid #CBD5E1 !important;
+    border-radius: 8px !important;
+    padding: 16px !important;
+}
+div[data-testid="metric-container"] label {
+    color: var(--text-secondary) !important;
+    font-size: 12px !important;
+}
+div[data-testid="metric-container"] [data-testid="stMetricValue"] {
+    font-family: 'JetBrains Mono', monospace !important;
+    color: #132238 !important;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #F1F5F9; }
+::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+</style>
+""", unsafe_allow_html=True)
+
+
+# ─── Session State Initialization ───
+if "query_text" not in st.session_state:
+    st.session_state.query_text = ""
+if "editor_expanded" not in st.session_state:
+    st.session_state.editor_expanded = False
+if "last_uploaded" not in st.session_state:
+    st.session_state.last_uploaded = None
+if "batch_results" not in st.session_state:
+    st.session_state.batch_results = None
+if "single_result" not in st.session_state:
+    st.session_state.single_result = None
+
+
+# ─── Helper Functions ───
+def handle_auto_format():
+    """Clean and number the query text."""
+    items = parse_multiline_text(st.session_state.query_text)
+    st.session_state.query_text = format_items_as_numbered_text(items)
+
+
+def handle_file_upload(uploaded_file):
+    """Process uploaded Excel/CSV file."""
+    if uploaded_file is None:
+        return
+    
+    if st.session_state.get("last_uploaded") == uploaded_file.name:
+        return
+    
+    try:
+        parsed_items = parse_uploaded_table(uploaded_file.getvalue(), uploaded_file.name)
+        st.session_state.query_text = format_items_as_numbered_text(parsed_items)
+        st.session_state.last_uploaded = uploaded_file.name
+        if len(parsed_items) > 3:
+            st.session_state.editor_expanded = True
+        st.success(f"✅ Загружено {len(parsed_items)} позиций из {uploaded_file.name}")
+        st.rerun()
+    except Exception as e:
+        st.error(f"Ошибка при чтении файла: {e}")
+
+
+def run_search():
+    """Execute search via FastAPI."""
+    if not st.session_state.query_text.strip():
+        st.warning("Введите запрос для поиска")
+        return
+    
+    items = parse_multiline_text(st.session_state.query_text)
+    is_batch = len(items) > 1
+    
+    with st.spinner("Поиск в каталоге Qtool.ru..."):
+        try:
+            if is_batch:
+                response = requests.post(
+                    f"{API_BASE}/api/batch-search",
+                    json={"queries": [i.query for i in items], "debug": st.session_state.get("debug_mode", False)},
+                    timeout=30
+                )
+            else:
+                response = requests.post(
+                    f"{API_BASE}/api/search",
+                    json={"query": st.session_state.query_text, "debug": st.session_state.get("debug_mode", False)},
+                    timeout=30
+                )
+            response.raise_for_status()
+            data = response.json()
+            
+            if is_batch:
+                st.session_state.batch_results = data
+                st.session_state.single_result = None
+            else:
+                st.session_state.single_result = data
+                st.session_state.batch_results = None
+                
+        except requests.exceptions.ConnectionError:
+            st.error("❌ Не удалось подключиться к API. Убедитесь, что FastAPI сервер запущен на порту 8001.")
+        except Exception as e:
+            st.error(f"Ошибка поиска: {e}")
+
+
+def render_single_result(result: Dict[str, Any]):
+    """Render single query result."""
+    if not result:
+        return
+    
+    products = result.get("items", [])
+    total = result.get("total", 0)
+    
+    st.markdown(f'<div class="section-title">Результаты: найдено {total}</div>', unsafe_allow_html=True)
+    
+    if result.get("group"):
+        st.markdown(f'<div class="intent-pill">🎯 Категория: <strong>{result["group"]}</strong>{" → " + result["sub_category"] if result.get("sub_category") else ""}</div>', unsafe_allow_html=True)
+    
+    # v5: ISO group selection for unknown grade in single search
+    if result.get("needs_iso_selection") and result.get("base_code"):
+        st.markdown(f"### 🎯 Требуется выбор применяемости (ISO) для **{result.get('base_code')}**")
+        
+        iso_options = {
+            "": "— Выберите применяемость (ISO) —",
+            "P": "ISO P — Сталь (углеродистая, легированная)",
+            "M": "ISO M — Нержавеющая сталь",
+            "K": "ISO K — Чугун",
+            "N": "ISO N — Алюминий и цветные металлы",
+            "S": "ISO S — Жаропрочные сплавы / Титан",
+            "H": "ISO H — Закалённая сталь",
+        }
+        
+        selected_iso = st.selectbox(
+            f"Применяемость для {result.get('base_code')}",
+            options=list(iso_options.keys()),
+            format_func=lambda k: iso_options[k],
+            key="single_iso_select",
+        )
+        
+        if selected_iso:
+            with st.spinner(f"Поиск пластин {result.get('base_code')} по ISO {selected_iso}..."):
+                try:
+                    response = requests.post(
+                        f"{API_BASE}/api/search/refine",
+                        json={
+                            "base_code": result.get("base_code"),
+                            "iso_group": selected_iso,
+                            "limit": 5
+                        },
+                        timeout=30
+                    )
+                    response.raise_for_status()
+                    refine_data = response.json()
+                    products = refine_data.get("matches", [])
+                    st.success(f"✅ Найдено {refine_data.get('total_found', 0)} пластин по ISO {selected_iso}")
+                except Exception as e:
+                    st.error(f"Ошибка при уточнении поиска: {e}")
+    
+    if not products:
+        st.info("Совпадений не найдено. Попробуйте изменить запрос.")
+        return
+    
+    for p in products:
+        stock = p.get("stock", 0)
+        stock_class = "stock-ok" if stock > 10 else ("stock-low" if stock > 0 else "stock-none")
+        stock_text = f"В наличии: {stock} шт." if stock else "Нет в наличии"
+        
+        st.markdown(f"""
+        <div class="product-card">
+            <div class="product-main">
+                <div class="product-name">{p.get('name', 'Без названия')}</div>
+                <div class="product-meta">
+                    <span class="mono-badge">{p.get('sku', '—')}</span>
+                    <span>Бренд: {p.get('brand', '—')}</span>
+                    <span class="{stock_class} product-stock">{stock_text}</span>
+                </div>
+            </div>
+            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
+                <div class="product-price">{p.get('price', 0):,.0f} ₽</div>
+                <a href="{p.get('url', '#')}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть в каталоге →</a>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+
+def render_batch_results(data: Dict[str, Any]):
+    """Render batch query results with export option."""
+    if not data or "results" not in data:
+        return
+    
+    results = data.get("results", [])
+    total_lines = len(results)
+    total_matches = sum(len(r.get("matches", [])) for r in results)
+    
+    st.markdown(f'<div class="section-title">Пакетный подбор: {total_lines} позиций, {total_matches} совпадений</div>', unsafe_allow_html=True)
+    
+    # Export button
+    xlsx_bytes = export_batch_results_to_xlsx(results)
+    st.download_button(
+        label="📥 Скачать подбор в Excel (.xlsx)",
+        data=xlsx_bytes,
+        file_name="qtool_spec_result.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        use_container_width=True,
+    )
+    
+    st.markdown("---")
+    
+    # Summary table
+    st.markdown("""
+    <table class="batch-table">
+        <thead>
+            <tr>
+                <th style="width: 50px;">№</th>
+                <th>Запрос</th>
+                <th style="width: 100px;">Кол-во</th>
+                <th style="width: 180px;">Категория</th>
+                <th style="width: 140px;">Лучший артикул</th>
+                <th>Наименование</th>
+                <th style="width: 100px;">Цена</th>
+                <th style="width: 100px;">Склад</th>
+            </tr>
+        </thead>
+        <tbody>
+    """, unsafe_allow_html=True)
+    
+    for r in results:
+        matches = r.get("matches", [])
+        best = matches[0] if matches else {}
+        stock = best.get("stock", 0)
+        stock_class = "stock-ok" if stock > 10 else ("stock-low" if stock > 0 else "stock-none")
+        
+        st.markdown(f"""
+        <tr>
+            <td class="mono">{r.get('line_num', '')}</td>
+            <td>{r.get('raw_query', '')}</td>
+            <td class="mono">{r.get('qty', '') or '—'}</td>
+            <td>{r.get('group', '—')}{' → ' + r.get('sub_category', '') if r.get('sub_category') else ''}</td>
+            <td class="mono">{best.get('sku', '—')}</td>
+            <td>{best.get('name', 'Совпадений не найдено')}</td>
+            <td class="mono">{best.get('price', '') or '—'} ₽</td>
+            <td><span class="{stock_class} product-stock">{stock if stock else 'нет'}</span></td>
+        </tr>
+        """, unsafe_allow_html=True)
+    
+    st.markdown("</tbody></table>", unsafe_allow_html=True)
+    
+    # Expandable details per line
+    for r in results:
+        matches = r.get("matches", [])
+        
+        # v5: ISO group selection for unknown grade
+        if r.get("needs_iso_selection") and r.get("base_code"):
+            st.markdown(f"### 🎯 {r.get('line_num')}. {r.get('raw_query')} — **Требуется выбор применяемости (ISO)**")
+            
+            iso_options = {
+                "": "— Выберите применяемость (ISO) —",
+                "P": "ISO P — Сталь (углеродистая, легированная)",
+                "M": "ISO M — Нержавеющая сталь",
+                "K": "ISO K — Чугун",
+                "N": "ISO N — Алюминий и цветные металлы",
+                "S": "ISO S — Жаропрочные сплавы / Титан",
+                "H": "ISO H — Закалённая сталь",
+            }
+            
+            # Create a unique key for this line's selectbox
+            select_key = f"iso_select_{r.get('line_num', '0')}"
+            
+            # Get current selection from session state if exists
+            current_selection = st.session_state.get(select_key, "")
+            
+            selected_iso = st.selectbox(
+                f"Применяемость для {r.get('base_code')}",
+                options=list(iso_options.keys()),
+                format_func=lambda k: iso_options[k],
+                key=select_key,
+                index=list(iso_options.keys()).index(current_selection) if current_selection in iso_options else 0,
+            )
+            
+            # If user selected an ISO group, fetch refined results
+            if selected_iso and selected_iso != current_selection:
+                with st.spinner(f"Поиск пластин {r.get('base_code')} по ISO {selected_iso}..."):
+                    try:
+                        response = requests.post(
+                            f"{API_BASE}/api/search/refine",
+                            json={
+                                "base_code": r.get("base_code"),
+                                "iso_group": selected_iso,
+                                "limit": 5
+                            },
+                            timeout=30
+                        )
+                        response.raise_for_status()
+                        refine_data = response.json()
+                        
+                        # Update the result in session state
+                        if "batch_results" in st.session_state and st.session_state.batch_results:
+                            for idx, res in enumerate(st.session_state.batch_results.get("results", [])):
+                                if res.get("line_num") == r.get("line_num"):
+                                    # Update matches with refined results
+                                    st.session_state.batch_results["results"][idx]["matches"] = refine_data.get("matches", [])
+                                    st.session_state.batch_results["results"][idx]["selected_iso_group"] = selected_iso
+                                    break
+                        
+                        st.success(f"✅ Найдено {refine_data.get('total_found', 0)} пластин по ISO {selected_iso}")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Ошибка при уточнении поиска: {e}")
+            
+            # Show current matches if any
+            if matches:
+                with st.expander(f"📋 Варианты ({len(matches)} шт.)", expanded=True):
+                    for p in matches[:5]:
+                        stock = p.get("stock", 0)
+                        stock_class = "stock-ok" if stock > 10 else ("stock-low" if stock > 0 else "stock-none")
+                        st.markdown(f"""
+                        <div class="product-card">
+                            <div class="product-main">
+                                <div class="product-name">{p.get('name', 'Без названия')}</div>
+                                <div class="product-meta">
+                                    <span class="mono-badge">{p.get('sku', '—')}</span>
+                                    <span>Бренд: {p.get('brand', '—')}</span>
+                                    <span class="{stock_class} product-stock">В наличии: {stock} шт.</span>
+                                </div>
+                            </div>
+                            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
+                                <div class="product-price">{p.get('price', 0):,.0f} ₽</div>
+                                <a href="{p.get('url', '#')}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть →</a>
+                            </div>
+                        </div>
+                        """, unsafe_allow_html=True)
+            continue
+        
+        if matches:
+            with st.expander(f"📋 {r.get('line_num')}. {r.get('raw_query')} — {len(matches)} вариантов"):
+                for p in matches[:5]:
+                    stock = p.get("stock", 0)
+                    stock_class = "stock-ok" if stock > 10 else ("stock-low" if stock > 0 else "stock-none")
+                    st.markdown(f"""
+                    <div class="product-card">
+                        <div class="product-main">
+                            <div class="product-name">{p.get('name', 'Без названия')}</div>
+                            <div class="product-meta">
+                                <span class="mono-badge">{p.get('sku', '—')}</span>
+                                <span>Бренд: {p.get('brand', '—')}</span>
+                                <span class="{stock_class} product-stock">В наличии: {stock} шт.</span>
+                            </div>
+                        </div>
+                        <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
+                            <div class="product-price">{p.get('price', 0):,.0f} ₽</div>
+                            <a href="{p.get('url', '#')}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть →</a>
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+
+# ─── Main UI ───
+
+# Qtool Banner
+st.markdown("""
+<div class="qtool-banner">
+    <div>
+        <h1>QTOOL<span class="accent">.RU</span> — Умный подбор инструмента</h1>
+        <div class="sub">Одиночный запрос или пакетный разбор спецификаций из Excel / CSV</div>
+    </div>
+    <a href="https://qtool.ru" target="_blank">Перейти в каталог ↗</a>
+</div>
+""", unsafe_allow_html=True)
+
+# File uploader (compact, at top)
+col_upload, col_info = st.columns([3, 2])
+with col_upload:
+    uploaded_file = st.file_uploader(
+        "📎 Прикрепить таблицу со спецификацией (.xlsx, .xls, .csv)",
+        type=["xlsx", "xls", "csv"],
+        label_visibility="collapsed",
+        key="file_uploader",
+    )
+    if uploaded_file is not None:
+        handle_file_upload(uploaded_file)
+
+with col_info:
+    if st.session_state.last_uploaded:
+        st.caption(f"📄 Последний файл: {st.session_state.last_uploaded}")
+
+# Search input area
+editor_height = 320 if st.session_state.editor_expanded else 135
+
+query_val = st.text_area(
+    "Поисковый запрос или список позиций",
+    key="query_text",
+    height=editor_height,
+    label_visibility="collapsed",
+    placeholder="Введите запрос (например: фреза трехсторонняя с напайными пластинами 63х5 по алюминию)\nИли вставьте сразу несколько строк из Excel / Word — нажмите «Очистить и пронумеровать»...",
+)
+
+# Control buttons under textarea
+c1, c2, c3, c4, c5 = st.columns([1.6, 1.5, 1.1, 1.3, 1.5])
+with c1:
+    st.button("✨ Очистить и пронумеровать", on_click=handle_auto_format, use_container_width=True)
+with c2:
+    toggle_label = "↕ Свернуть поле" if st.session_state.editor_expanded else "↕ Развернуть поле"
+    if st.button(toggle_label, use_container_width=True):
+        st.session_state.editor_expanded = not st.session_state.editor_expanded
+        st.rerun()
+with c3:
+    if st.button("✕ Очистить", use_container_width=True):
+        st.session_state.query_text = ""
+        st.session_state.pop("last_uploaded", None)
+        st.session_state.batch_results = None
+        st.session_state.single_result = None
+        st.rerun()
+with c4:
+    st.session_state.debug_mode = st.checkbox("Trace (отладка)", value=False)
+with c5:
+    if st.button("Найти инструмент", type="primary", use_container_width=True):
+        run_search()
+
+# Quick examples
+st.markdown("##### Быстрые примеры:")
+ex1, ex2, ex3, ex4 = st.columns([2.2, 1.6, 2.2, 2.5])
+with ex1:
+    if st.button("Пример: Фреза 3-сторонняя 63×5", use_container_width=True):
+        st.session_state.query_text = "фреза трехсторонняя с напайными пластинами диаметром 63 ширина 5мм по алюминию"
+        st.rerun()
+with ex2:
+    if st.button("Пример: CNMG 120408", use_container_width=True):
+        st.session_state.query_text = "пластина CNMG 120408 по стали"
+        st.rerun()
+with ex3:
+    if st.button("Пример: Список из 3 позиций", use_container_width=True):
+        st.session_state.query_text = "1. Фреза концевая D10 4F по алюминию\n2. Пластина APMT 1604 PDER\n3. Метчик машинный М8х1.25"
+        st.rerun()
+with ex4:
+    if st.button("Пример: Корпусная фреза под APMT1604", use_container_width=True):
+        st.session_state.query_text = "корпус фрезы под пластину APMT1604 диаметр 100"
+        st.rerun()
+
+# Results area
+st.markdown("---")
+
+if st.session_state.batch_results:
+    render_batch_results(st.session_state.batch_results)
+elif st.session_state.single_result:
+    render_single_result(st.session_state.single_result)
+else:
+    # Empty state
+    st.markdown("""
+    <div style="text-align: center; padding: 60px 20px; color: #64748B;">
+        <div style="font-size: 48px; margin-bottom: 16px;">🔍</div>
+        <h3 style="color: #334155; margin-bottom: 8px;">Начните поиск инструмента</h3>
+        <p style="font-size: 15px;">Введите запрос выше или загрузите спецификацию из Excel/CSV.<br>Поддерживаются: коды пластин, наименования, параметры обработки.</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+# Footer
+st.markdown("---")
+st.caption("QtoolSearch v4 · Пакетный парсинг спецификаций · API: FastAPI + Streamlit · Данные: qtool.ru")
