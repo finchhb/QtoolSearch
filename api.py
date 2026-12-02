@@ -2,35 +2,32 @@
 FastAPI endpoints for QtoolSearch v5 - Qtool.ru branded interface.
 Provides /api/parse-file, /api/search (single + batch), /api/export-xlsx, /api/search/refine
 """
-import os
-import re
 import sys
-from typing import List, Optional, Dict, Any
+from pathlib import Path
+from typing import Any, Optional
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Body
-from fastapi.responses import Response
+from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 # Add project root to path
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from src.qtool_search.batch_parser import (
-    parse_uploaded_table,
-    parse_multiline_text,
-    format_items_as_numbered_text,
-    export_batch_results_to_xlsx,
-    BatchItem,
-    split_insert_code_and_grade,
-    is_known_qtool_grade,
-)
-from src.qtool_search.holder_matcher import normalize_holder_code
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # Import existing engine and classifier
+from src.catalog_search import Query
 from src.classifier.classifier import classify
-from src.classifier.models import ClassificationResult
-from src.catalog_search import CatalogSearchEngine, Query
 from src.engine import ToolAdvisorEngine
+from src.engine_factory import create_engine
+from src.exceptions import QtoolSearchError, ValidationError
+from src.qtool_search.batch_parser import (
+    export_batch_results_to_xlsx,
+    format_items_as_numbered_text,
+    is_known_qtool_grade,
+    parse_multiline_text,
+    parse_uploaded_table,
+    split_insert_code_and_grade,
+)
 
 
 class SearchRequest(BaseModel):
@@ -40,13 +37,13 @@ class SearchRequest(BaseModel):
 
 
 class BatchSearchRequest(BaseModel):
-    queries: List[str]
+    queries: list[str]
     debug: bool = False
     limit: int = 5
 
 
 class ExportRequest(BaseModel):
-    results: List[Dict[str, Any]]
+    results: list[dict[str, Any]]
 
 
 # v5: Refine search request for ISO group selection
@@ -67,6 +64,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# Global exception handlers for unified error responses
+@app.exception_handler(QtoolSearchError)
+async def qtool_search_exception_handler(request, exc: QtoolSearchError):
+    status_code = 500
+    if exc.code in ("VALIDATION_ERROR", "NOT_FOUND"):
+        status_code = 400
+    elif exc.code == "RATE_LIMIT":
+        status_code = 429
+    elif exc.code == "AUTH_ERROR":
+        status_code = 401
+    elif exc.code == "PERMISSION_ERROR":
+        status_code = 403
+    return JSONResponse(
+        status_code=status_code,
+        content=exc.to_dict(),
+    )
+
+
+@app.exception_handler(ValidationError)
+async def validation_exception_handler(request, exc: ValidationError):
+    return JSONResponse(
+        status_code=400,
+        content=exc.to_dict(),
+    )
+
+
 # Global engine instance
 engine: Optional[ToolAdvisorEngine] = None
 
@@ -74,7 +98,7 @@ engine: Optional[ToolAdvisorEngine] = None
 def get_engine() -> ToolAdvisorEngine:
     global engine
     if engine is None:
-        engine = ToolAdvisorEngine()
+        engine = create_engine(auto_sync_rinscom=False)
     return engine
 
 
@@ -119,7 +143,7 @@ async def api_parse_file(file: UploadFile = File(...)):
     try:
         items = parse_uploaded_table(content, file.filename or "spec.xlsx")
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise ValidationError(str(e))
 
     return {
         "items": [{"index": i.index, "query": i.query, "qty": i.qty} for i in items],

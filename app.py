@@ -28,12 +28,13 @@ from typing import Any, Dict, Optional
 
 from src.llm_client import load_env_file
 
-load_env_file()  # .env читаем ДО остальных модулей: от него зависят режим, токен и фильтры
+load_env_file()  # .env читаем ДО остальных модулей: от него зависят режим, токен и фильтре
 
 from src import training  # noqa: E402
 from src.catalog_search import is_self_contained_query  # noqa: E402
 from src.engine import ToolAdvisorEngine
-from src import training  # noqa: E402
+from src.engine_factory import create_engine
+from src.exceptions import QtoolSearchError, ValidationError, format_error_response
 from src.materials_mapping import detect_iso_group  # noqa: E402
 from src.ui import ADMIN_HTML, CHAT_HTML  # noqa: E402
 
@@ -123,7 +124,7 @@ def build_engine() -> ToolAdvisorEngine:
         and not os.path.exists("data/catalog_rinscom.csv")
         and os.environ.get("SKIP_RINSCOM_SYNC") != "1"
     )
-    engine = ToolAdvisorEngine(auto_sync_rinscom=auto_sync)
+    engine = create_engine(auto_sync_rinscom=auto_sync)
     if os.path.exists(CUSTOM_INSTRUCTIONS_FILE):
         try:
             with open(CUSTOM_INSTRUCTIONS_FILE, "r", encoding="utf-8") as f:
@@ -330,17 +331,20 @@ class AdvisorHTTPHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/query":
             if not LIMITER.allow(ip):
-                return self._json({"error": "Слишком много запросов. Подождите минуту."}, 429)
+                return self._json({"error": "Слишком много запросов. Подождите минуту.", "code": "RATE_LIMIT"}, 429)
             q = str(body.get("query", "")).strip()
             if not q or len(q) > MAX_QUERY_LEN:
-                return self._json({"error": f"Запрос должен быть от 1 до {MAX_QUERY_LEN} символов"}, 400)
+                return self._json({"error": f"Запрос должен быть от 1 до {MAX_QUERY_LEN} символов", "code": "VALIDATION_ERROR"}, 400)
             sid = self._sid(body, hashlib.sha1(ip.encode()).hexdigest()[:16])
             eff = effective_query(sid, q)
             try:
                 res = engine.process_query(eff)
+            except QtoolSearchError as e:
+                print(f"[query error] {e.code}: {e.message} :: {q!r}")
+                return self._json(e.to_dict(), 500 if e.code == "INTERNAL_ERROR" else 400)
             except Exception as e:  # парсер не должен ронять сервер
                 print(f"[query error] {e!r} :: {q!r}")
-                return self._json({"error": "Не удалось обработать запрос. Попробуйте переформулировать."}, 500)
+                return self._json({"error": "Не удалось обработать запрос. Попробуйте переформулировать.", "code": "INTERNAL_ERROR"}, 500)
             SESSIONS.put(sid, last_q=eff, decision=res.get("decision"))
             return self._json(public_result(res))
 
@@ -411,7 +415,7 @@ class AdvisorHTTPHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     engine.llm.save_config(str(body.get("api_key", "")), str(body.get("base_url", "")), str(body.get("models", "")))
                 except PermissionError as e:
-                    return self._json({"ok": False, "message": str(e)})
+                    return self._json({"ok": False, "message": str(e), "code": "PERMISSION_ERROR"})
                 ok, msg = engine.llm.ping()
                 return self._json({"ok": ok, "message": msg})
             if action == "sync_all":
@@ -420,13 +424,13 @@ class AdvisorHTTPHandler(http.server.BaseHTTPRequestHandler):
             if action == "train_add":
                 q = str(body.get("query", "")).strip()
                 if not q:
-                    return self._json({"ok": False, "message": "Пустой запрос"})
+                    return self._json({"ok": False, "message": "Пустой запрос", "code": "VALIDATION_ERROR"})
                 parsed = body.get("parsed") if isinstance(body.get("parsed"), dict) else {}
                 ex = training.add_example(q, str(body.get("correct_iso", "")), str(body.get("correct_operation", "")),
                                           str(body.get("correct_skus", "")), str(body.get("comment", "")), parsed,
                                           str(body.get("correct_shape", "")), str(body.get("correct_size", "")), str(body.get("correct_radius", "")))
                 if ex is None:
-                    return self._json({"ok": False, "message": "Заполните хотя бы одно поле: группу ISO, вид обработки, геометрию, размер, радиус, артикулы или комментарий"})
+                    return self._json({"ok": False, "message": "Заполните хотя бы одно поле: группу ISO, вид обработки, геометрию, размер, радиус, артикулы или комментарий", "code": "VALIDATION_ERROR"})
                 suggested = training.suggest_tokens(q) if ex["correct_iso"] and ex["correct_iso"] != (parsed.get("iso") or "") else []
                 return self._json({"ok": True, "id": ex["id"], "suggested": suggested, "iso": ex["correct_iso"],
                                    "message": f"Сохранено в таблицу (пример №{ex['id']}, всего {training.count()})"})
@@ -453,10 +457,10 @@ class AdvisorHTTPHandler(http.server.BaseHTTPRequestHandler):
             if action == "upload_xlsx":
                 name = os.path.basename(str(body.get("filename", "price.xlsx")))
                 if not name.lower().endswith(".xlsx"):
-                    return self._json({"ok": False, "message": "Нужен файл .xlsx"})
+                    return self._json({"ok": False, "message": "Нужен файл .xlsx", "code": "VALIDATION_ERROR"})
                 raw = base64.b64decode(str(body.get("content_base64", "")), validate=False)
                 if len(raw) > MAX_UPLOAD:
-                    return self._json({"ok": False, "message": "Файл больше 30 МБ"})
+                    return self._json({"ok": False, "message": "Файл больше 30 МБ", "code": "VALIDATION_ERROR"})
                 ok, msg, _ = engine.load_custom_xlsx_bytes(raw, filename=name)
                 return self._json({"ok": ok, "message": msg})
             if action == "prompt":
@@ -466,9 +470,11 @@ class AdvisorHTTPHandler(http.server.BaseHTTPRequestHandler):
                 with open(CUSTOM_INSTRUCTIONS_FILE, "w", encoding="utf-8") as f:
                     f.write(txt)
                 return self._json({"ok": True, "message": "Правила сохранены"})
+        except QtoolSearchError as e:
+            return self._json(e.to_dict())
         except Exception as e:
-            return self._json({"ok": False, "message": f"Ошибка: {e}"})
-        self._json({"error": "Неизвестное действие"}, 404)
+            return self._json({"ok": False, "message": f"Ошибка: {e}", "code": "INTERNAL_ERROR"})
+        self._json({"error": "Неизвестное действие", "code": "NOT_FOUND"}, 404)
 
 
 class ThreadedServer(socketserver.ThreadingMixIn, http.server.HTTPServer):

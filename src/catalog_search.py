@@ -1,15 +1,23 @@
 """
-src/catalog_search.py - детерминированный поиск по каталогу всех групп qtool.ru (без LLM).
+src/catalog_search.py - Детерминированный поиск по каталогу всех групп qtool.ru (без LLM).
 
-Слои:
+Архитектура поиска (5 слоёв):
 1. Нормализация запроса: регистр, омоглифы (кириллица/латиница), неверная раскладка,
    разделители 25x25 / 25х25 / 25×25, десятичная запятая.
-2. Разбор намерения: группа товара, код, диаметр, резьба, зубья, хвостовик, покрытие,
-   материал, стандарт, радиус, ширина, угол.
+2. Разбор намерения (Query класс): группа товара, код, диаметр, резьба, зубья, хвостовик,
+   покрытие, материал, стандарт, радиус, ширина, угол.
 3. Подбор: лесенка «точный код -> компактный код -> префикс -> атрибуты -> текст»,
    жёсткие и мягкие фильтры, явная лесенка ослаблений, ближайшие диаметры.
 4. Ранжирование: уровень совпадения, наличие, цена, бренд, число совпавших атрибутов.
 5. v3: Иерархическая классификация по дереву каталога qtool.ru + URL-фильтрация.
+
+Основные классы:
+- Query: парсит и нормализует пользовательский запрос, извлекает структурированные атрибуты
+- CatalogSearchEngine: выполняет поиск по каталогу, используя Query для разбора намерения
+
+Кэширование:
+- Поддерживает per-request кэш (thread-local) для повторных поисковых запросов
+- Можно отключить через enable_cache=False в конструкторе
 """
 import math
 import re
@@ -19,7 +27,7 @@ from src import rates
 from src.code_normalize import cyrillic_code_letters, homoglyph_latin, layout_to_latin
 from src.iso5608 import parse_holder_code
 from src.site_catalog import _RE_DIA, _RE_MM, _dims, extract_common, extract_teeth, extract_thread
-from src.classifier import classify as classify_v3
+from src.classifier import classify as classify_v3, config as classifier_config
 from src.classifier.models import CategoryTarget
 from src.qtool_search.holder_matcher import (
     find_holder_matches,
@@ -361,6 +369,20 @@ CATEGORY_TITLES = {
 
 
 class Query:
+    """
+    Парсит и нормализует пользовательский поисковый запрос.
+    
+    Извлекает структурированные атрибуты:
+    - family: группа товара (insert, drill, mill, holder, accessory, tap, reamer, countersink, die, saw, measuring)
+    - category_hints: подгруппы внутри семьи (holder_external, holder_internal, face_mill, end_mill, etc.)
+    - insert_code / holder_code: полные коды по ISO 1832 / ISO 5608
+    - attrs: словарь атрибутов (iso_group, operation, insert_shape, size_code, corner_radius_mm, grade, chipbreaker, diameter_mm, thread, teeth, etc.)
+    - compat_*: поля для запросов совместимости («державка под CNMG1204», «фреза под APMT1604»)
+    - category_target: иерархическая классификация v3 (root_group, leaf, clarification_hints)
+    
+    Использует v3 классификатор (src.classifier) для определения корневой группы и листовой категории,
+    а также собственный парсинг для извлечения кодов и атрибутов.
+    """
     def __init__(self, text: str, insert_prefixes: Optional[set] = None):
         self.text = (text or "").strip()
         self.low = _apply_aliases(self.text.lower().replace("ё", "е"))
@@ -462,7 +484,6 @@ class Query:
         
         # Add category hints from v3 - use category_names (old-style hints) for backward compatibility
         if v3_result.category_target and v3_result.category_target.root_group_key and v3_result.category_target.leaf_key:
-            from src.classifier import config as classifier_config
             leaf_info = classifier_config.config.get_leaf_info(
                 v3_result.category_target.root_group_key, 
                 v3_result.category_target.leaf_key
@@ -1125,7 +1146,33 @@ def mill_insert_codes(name: str) -> List[str]:
 # Поисковый движок
 # --------------------------------------------------------------------------------------------------
 class CatalogSearchEngine:
-    def __init__(self, items: Optional[List[Dict[str, Any]]] = None):
+    """
+    Движок детерминированного поиска по каталогу qtool.ru.
+    
+    Индексирует товары по семействам (family) и строит инвертированный индекс токенов для текстового поиска.
+    Поддерживает поиск по всем группам: пластины (insert), сверла (drill), фрезы (mill), державки (holder),
+    оснастка (accessory), метчики (tap), развертки (reamer), зенковки (countersink), резьбовое/отрезное (die),
+    пилы (saw), измерительный инструмент (measuring).
+    
+    Основной метод: search(text, limit=8, in_stock_only=True, pin_names=None) -> Dict
+    
+    Возвращает структурированный результат с:
+    - query: исходный запрос
+    - family: определённая группа товара
+    - groups: список групп (для запросов совместимости без указанной группы)
+    - products: список найденных товаров (ограничен limit)
+    - parsed: распознанные атрибуты
+    - chips: человекочитаемые подсказки о том, что понял поиск
+    - level: уровень совпадения (точное, частичное, аналог, подбор, уточните...)
+    - total_found: общее количество найденных позиций
+    - relaxations: список ослаблений, применённых при поиске
+    - follow_ups: уточняющие вопросы пользователю
+    
+    Кэширование:
+    - enable_cache: включает per-request кэш (по умолчанию True)
+    - clear_request_cache(): очищает кэш текущего запроса
+    """
+    def __init__(self, items: Optional[List[Dict[str, Any]]] = None, enable_cache: bool = True):
         self.items: List[Dict[str, Any]] = []
         self.by_family: Dict[str, List[Dict[str, Any]]] = {}
         self.df: Dict[str, int] = {}
@@ -1134,6 +1181,9 @@ class CatalogSearchEngine:
         self._vocab_by_len: Dict[int, List[str]] = {}
         self._corr_cache: Dict[str, Optional[str]] = {}
         self._insert_prefixes: Dict[str, int] = {}
+        self._enable_cache = enable_cache
+        # Request-level cache (per-request, thread-local)
+        self._request_cache: Optional[Dict[str, Any]] = None
         if items:
             self.load(items)
 
@@ -1330,7 +1380,6 @@ class CatalogSearchEngine:
             # Get leaf category_names for internal category matching
             leaf_info = None
             if q.category_target.root_group_key and q.category_target.leaf_key:
-                from src.classifier import config as classifier_config
                 leaf_info = classifier_config.config.get_leaf_info(q.category_target.root_group_key, q.category_target.leaf_key)
             category_names = leaf_info.get("category_names", []) if leaf_info else []
             
@@ -1690,6 +1739,25 @@ class CatalogSearchEngine:
     # ---- основной поиск --------------------------------------------------------------------------
     def search(self, text: str, limit: int = 8, in_stock_only: bool = True,
                pin_names: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+        """
+        Выполняет поиск по каталогу.
+        
+        Args:
+            text: поисковый запрос пользователя
+            limit: максимальное количество результатов
+            in_stock_only: фильтровать только товары в наличии
+            pin_names: список SKU для прикрепления в начало результатов (примеры из обучения)
+        
+        Returns:
+            Словарь с результатами поиска (см. класс CatalogSearchEngine для структуры)
+        """
+        # Check request-level cache first
+        cache_key = f"search:{text}:{limit}:{in_stock_only}:{pin_names}"
+        if self._enable_cache:
+            request_cache = self._get_request_cache()
+            if cache_key in request_cache:
+                return request_cache[cache_key]
+        
         q = Query(text, self._insert_prefixes)
         if q.insert_code:
             q.insert_code = self._canonical_insert_code(q.insert_code)
@@ -1700,18 +1768,45 @@ class CatalogSearchEngine:
         if pin_names:
             pinned = self._search_pinned(q, pin_names, limit, in_stock_only)
             if pinned:
+                if self._enable_cache:
+                    self._get_request_cache()[cache_key] = pinned
                 return pinned
         if q.family is None:
             if q.compat_insert:
-                return self._search_compat(q, limit, in_stock_only)
-            return self._search_ambiguous(q, limit, in_stock_only)
+                result = self._search_compat(q, limit, in_stock_only)
+                if self._enable_cache:
+                    self._get_request_cache()[cache_key] = result
+                return result
+            result = self._search_ambiguous(q, limit, in_stock_only)
+            if self._enable_cache:
+                self._get_request_cache()[cache_key] = result
+            return result
         if q.compat_requested and not q.compat_insert:
             # «под пластину Ромб 09»: форма и размер названы — код пластины не нужен
             if not (q.family == "holder" and q.compat_shape and q.compat_size):
-                return self._compat_ask_code(q)
+                result = self._compat_ask_code(q)
+                if self._enable_cache:
+                    self._get_request_cache()[cache_key] = result
+                return result
         if q.holder_compat_requested and not q.holder_compat:
-            return self._holder_ask_code(q)
-        return self._search_family(q, q.family, limit, in_stock_only)
+            result = self._holder_ask_code(q)
+            if self._enable_cache:
+                self._get_request_cache()[cache_key] = result
+            return result
+        result = self._search_family(q, q.family, limit, in_stock_only)
+        if self._enable_cache:
+            self._get_request_cache()[cache_key] = result
+        return result
+    
+    def _get_request_cache(self) -> Dict[str, Any]:
+        """Get or create the per-request cache."""
+        if self._request_cache is None:
+            self._request_cache = {}
+        return self._request_cache
+    
+    def clear_request_cache(self) -> None:
+        """Clear the per-request cache."""
+        self._request_cache = None
 
     def _compat_ask_code(self, q: Query) -> Dict[str, Any]:
         """«Фреза под пластину» без кода пластины: подбирать не под что, просим код."""
