@@ -1035,12 +1035,12 @@ with col_src4:
         sync_prices("all")
 with col_src5:
     if st.session_state.source_status:
-        st = st.session_state.source_status
+        src = st.session_state.source_status
         st.markdown(f"""
         <div class="status-indicator">
             <span class="status-dot"></span>
-            <span>Источник: <b>{st.get('source_label', st.get('active_source', '—'))}</b> | 
-           позиций: <b>{st.get('total', 0)}</b> | в наличии: <b>{st.get('in_stock', 0)}</b></span>
+            <span>Источник: <b>{src.get('source_label', src.get('active_source', '—'))}</b> | 
+           позиций: <b>{src.get('total', 0)}</b> | в наличии: <b>{src.get('in_stock', 0)}</b></span>
         </div>
         """, unsafe_allow_html=True)
     else:
