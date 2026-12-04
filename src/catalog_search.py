@@ -1495,6 +1495,9 @@ class CatalogSearchEngine:
             if a.get("diameter_mm"):
                 tol = 0.06 if a["diameter_mm"] < 10 else 0.11
                 out.append(("диаметр", True, lambda it: self._near(it["attrs"].get("diameter_mm"), a["diameter_mm"], tol)))
+            # Материал — жёсткий фильтр для свёрел/фрез/разверток, если указан явно (HSS, твердый сплав и т.д.)
+            if a.get("material") and fam == "drill":
+                out.append(("материал", True, lambda it: self._same_text(it["attrs"].get("material"), a["material"])))
             if a.get("teeth"):
                 out.append(("зубья", False, lambda it: self._int_eq(it["attrs"].get("teeth"), a["teeth"])))
             if a.get("shank_mm"):

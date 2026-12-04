@@ -639,7 +639,7 @@ def render_single_result(result: Dict[str, Any]):
         name = p.get("name", "Без названия")
         price = p.get("price", 0)
         brand = p.get("brand", "—")
-        url = p.get("url", "#")
+        url = p.get("qtool_url", p.get("url", "#"))
 
         # Build copy text for this position
         copy_text = f"{name}\nАртикул: {sku}\nБренд: {brand}\nЦена: {price:,.0f} ₽\nСклад: {stock_text}\nСсылка: {url}"
@@ -805,7 +805,7 @@ def render_batch_results(data: Dict[str, Any]):
                             </div>
                             <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
                                 <div class="product-price">{p.get('price', 0):,.0f} ₽</div>
-                                <a href="{p.get('url', '#')}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть →</a>
+                                <a href="{p.get('qtool_url', p.get('url', '#'))}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть →</a>
                             </div>
                         </div>
                         """, unsafe_allow_html=True)
@@ -834,7 +834,7 @@ def render_batch_results(data: Dict[str, Any]):
                         </div>
                         <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
                             <div class="product-price">{p.get('price', 0):,.0f} ₽</div>
-                            <a href="{p.get('url', '#')}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть →</a>
+                            <a href="{p.get('qtool_url', p.get('url', '#'))}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть →</a>
                         </div>
                     </div>
                     """, unsafe_allow_html=True)
