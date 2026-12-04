@@ -42,7 +42,7 @@ _WORD_RE = re.compile(r"[a-zа-я0-9]+(?:[.,/][a-zа-я0-9]+)*")
 
 # Материал обработки -> группа ISO (порядок важен: «жаропрочная сталь» — это S, «12Х18Н10Т» — M)
 _MATERIAL_ISO = [
-    (r"титан|жаропроч|инконель|inconel|хастеллой|нимоник", "S"),
+    (r"титан|жаропроч|хн82т|инконель|inconel|хастеллой|нимоник", "S"),
     (r"нержав|12х18|08х18|10х17|14х17|20х13|40х13|aisi\s?3\d\d|aisi\s?4\d\d", "M"),
     (r"чугун|вч\d|сч\d|кч\d", "K"),
     (r"алюмин|дюрал|латун|бронз|мед[ьи]|цинк", "N"),
@@ -414,9 +414,19 @@ class Query:
         # v3: hierarchical category target
         self.category_target: Optional[CategoryTarget] = None
         self.inferred_attrs: Dict[str, Any] = {}
+        # Rule 1: чистый числовой ID (5-6 цифр) — прямой поиск по id/sku без парсинга текста
+        self._id_only = False
         self._parse()
 
     def _parse(self) -> None:
+        # Rule 1: чистый числовой запрос (5-6 цифр) — артикул сайта, прямой поиск без парсинга
+        if _RE_ID_ONLY.match(self.text or ""):
+            self._id_only = True
+            art = re.search(r"(?<!\d)(\d{5,6})(?!\d)", self.text)
+            if art:
+                self.article_number = art.group(1)
+            return
+
         # v3: Run hierarchical classifier first to get root_group, leaf category, and inferred attributes
         v3_result = classify_v3(self.text)
         
@@ -897,13 +907,30 @@ class Query:
 
     def _parse_plate_spec(self, low: str) -> None:
         """«Ромб. Размер 09. Радиус 02»: пластина описана словами, без кода."""
+        shape_letter = None
         for pattern, letter in PLATE_SHAPE_WORDS:
             if re.search(pattern, low):
                 self.attrs["plate_shape"] = letter
+                shape_letter = letter
                 break
+        # Размер после слова «размер»: «размер 06», «размера 09»
         m = re.search(r"размер\w*\s*[:.—-]?\s*(\d{1,2})(?!\d)", low)
         if m:
             self.attrs["plate_size"] = m.group(1).zfill(2)
+        # Размер после слова формы: «ромб 06», «треугольник 09»
+        if not self.attrs.get("plate_size") and shape_letter:
+            shape_words = {"C": "ромб", "S": "квадрат", "T": "треугольн", "R": "круг|округл|раунд",
+                          "P": "пятиугольн", "H": "шестиугольн", "A": "параллелограмм", "O": "восьмиугольн"}
+            shape_word = shape_words.get(shape_letter, "")
+            if shape_word:
+                m2 = re.search(rf"{shape_word}\s*(\d{{1,2}})(?!\d)", low)
+                if m2:
+                    self.attrs["plate_size"] = m2.group(1).zfill(2)
+        # Размер перед словом «размера»: «09 размера»
+        if not self.attrs.get("plate_size"):
+            m3 = re.search(r"(\d{1,2})\s*размера(?!\d)", low)
+            if m3:
+                self.attrs["plate_size"] = m3.group(1).zfill(2)
         r = re.search(r"радиус\w*\s*[:.—-]?\s*(\d{2}(?:[.,]\d+)?|\d+[.,]\d+|\d{1,2})(?!\d)", low)
         if r:
             raw = r.group(1).replace(",", ".")
@@ -1067,6 +1094,8 @@ _RE_CLARIFY_WORD = re.compile(
                       + [stem + _ADJ_TAIL for stem in _CLARIFY_ADJ]) + r")", re.I
 )
 _RE_NUMBER = re.compile(r"\d+(?:[.,]\d+)?(?:[xх]\d+(?:[.,]\d+)?)?")
+# Запрос состоит только из 5-6 цифр — артикул сайта (id/sku), прямой поиск без парсинга текста
+_RE_ID_ONLY = re.compile(r"^\d{5,6}$")
 # Резьба: M10 — размер в уточнении. «S20»/«SK40» сюда не попадают: это обозначение инструмента.
 _RE_THREAD_SIZE = re.compile(r"m\d{1,4}(?:[.,]\d+)?", re.I)
 _RE_TOKEN = re.compile(r"[a-zа-яё0-9]+(?:[.,][0-9]+)*(?:[xх][0-9]+(?:[.,][0-9]+)*)?")
@@ -1759,6 +1788,12 @@ class CatalogSearchEngine:
                 return request_cache[cache_key]
         
         q = Query(text, self._insert_prefixes)
+        # Rule 1: чистый числовой ID — прямой поиск по id/sku, ровно 1 результат
+        if q._id_only and q.article_number:
+            result = self._search_by_id(q.article_number, limit=1)
+            if self._enable_cache:
+                self._get_request_cache()[cache_key] = result
+            return result
         if q.insert_code:
             q.insert_code = self._canonical_insert_code(q.insert_code)
         if q.compat_insert:
@@ -1946,6 +1981,26 @@ class CatalogSearchEngine:
         if availability:
             out["availability"] = availability
         return out
+
+    def _search_by_id(self, article_number: str, limit: int = 1) -> Dict[str, Any]:
+        """Rule 1: прямой поиск по id/sku из колонки catalog_site.csv, ровно 1 результат."""
+        want = compact(article_number)
+        results = []
+        for it in self.items:
+            sku = compact(str(it.get("sku") or ""))
+            id_ = compact(str(it.get("id") or ""))
+            if sku == want or id_ == want:
+                results.append(it)
+                if len(results) >= limit:
+                    break
+        q = Query(article_number, self._insert_prefixes)
+        cards = [self._card(it, 100.0, q) for it in results]
+        return {
+            "query": article_number, "family": None, "groups": [], "products": cards,
+            "parsed": {}, "chips": [f"артикул сайта: {article_number}"],
+            "level": "точное", "total_found": len(results), "relaxations": [],
+            "follow_ups": [], "category_hints": [],
+        }
 
     def _search_family(self, q: Query, fam: str, limit: int, in_stock_only: bool) -> Dict[str, Any]:
         pool = self.by_family.get(fam, [])
