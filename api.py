@@ -4,7 +4,7 @@ Provides /api/parse-file, /api/search (single + batch), /api/export-xlsx, /api/s
 """
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,6 +28,7 @@ from src.qtool_search.batch_parser import (
     parse_uploaded_table,
     split_insert_code_and_grade,
 )
+from src import training
 
 
 class SearchRequest(BaseModel):
@@ -51,6 +52,30 @@ class RefineSearchRequest(BaseModel):
     base_code: str
     iso_group: str  # P, M, K, N, S, H
     limit: int = 5
+
+
+class SourceSwitchRequest(BaseModel):
+    source: str  # "qtool" | "rinscom" | "both"
+
+
+class SyncRequest(BaseModel):
+    source: str = "all"  # "all" | "qtool" | "rinscom"
+
+
+class TrainAddRequest(BaseModel):
+    query: str
+    correct_iso: str = ""
+    correct_operation: str = ""
+    correct_shape: str = ""
+    correct_size: str = ""
+    correct_radius: str = ""
+    correct_skus: str = ""
+    comment: str = ""
+    parsed: Optional[Dict[str, Any]] = None
+
+
+class TrainTestRequest(BaseModel):
+    query: str
 
 
 app = FastAPI(title="QtoolSearch API", version="5.0.0")
@@ -378,6 +403,140 @@ async def api_export_xlsx(payload: ExportRequest):
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=qtool_spec_result.xlsx"},
+    )
+
+
+# ------------------------------------------------------------------
+# Source switching (qtool / rinscom / both)
+# ------------------------------------------------------------------
+@app.post("/api/source/switch")
+async def api_source_switch(req: SourceSwitchRequest):
+    """Переключить активный источник каталога: qtool | rinscom | both."""
+    eng = get_engine()
+    ok, msg, st = eng.switch_source(req.source)
+    return {"ok": ok, "message": msg, "stats": st}
+
+
+@app.get("/api/source/status")
+async def api_source_status():
+    """Получить текущий источник и статистику каталога."""
+    eng = get_engine()
+    st = eng.get_catalog_stats()
+    return {
+        "active_source": st.get("active_source"),
+        "source_label": st.get("source_label", ""),
+        "total": st.get("total", 0),
+        "in_stock": st.get("in_stock", 0),
+        "in_both_stores": st.get("in_both_stores", 0),
+        "by_family": st.get("by_family") or {},
+    }
+
+
+# ------------------------------------------------------------------
+# Auto-sync price lists on startup
+# ------------------------------------------------------------------
+@app.post("/api/sync")
+async def api_sync(req: SyncRequest):
+    """Скачать и пересобрать прайс-лист(ы): all | qtool | rinscom."""
+    eng = get_engine()
+    source = req.source or "all"
+    if source == "qtool":
+        ok, msg, st = eng.sync_price_from_qtool()
+    elif source == "rinscom":
+        ok, msg, st = eng.sync_price_from_rinscom()
+    else:
+        ok, msg, st = eng.rebuild_both()
+    return {"ok": ok, "message": msg, "stats": st}
+
+
+@app.on_event("startup")
+async def startup_sync_all():
+    """Автозагрузка всех прайсов на старте (если кэши ещё не собраны)."""
+    import os as _os
+    eng = get_engine()
+    # Если нет ни одного кэшированного CSV — скачиваем и собираем обе таблицы
+    if not _os.path.exists("data/catalog_qtool.csv") and not _os.path.exists("data/catalog_rinscom.csv"):
+        try:
+            eng.rebuild_both()
+        except Exception as e:
+            print(f"[startup sync] не удалось автоматически собрать каталоги: {e}")
+
+
+# ------------------------------------------------------------------
+# Training endpoints (parser training from UI)
+# ------------------------------------------------------------------
+@app.post("/api/training/add")
+async def api_training_add(req: TrainAddRequest):
+    """Сохранить пример обучения парсера."""
+    n = training.add_example(
+        query=req.query,
+        correct_iso=req.correct_iso,
+        correct_operation=req.correct_operation,
+        correct_skus=req.correct_skus,
+        comment=req.comment,
+        correct_shape=req.correct_shape,
+        correct_size=req.correct_size,
+        correct_radius=req.correct_radius,
+        parser=req.parsed,
+    )
+    return {"ok": True, "id": n.get("id", ""), "message": "Пример сохранён"}
+
+
+@app.post("/api/training/test")
+async def api_training_test(req: TrainTestRequest):
+    """Проверить разбор запроса парсером."""
+    eng = get_engine()
+    res = eng.process_query(req.query)
+    return {
+        "ok": True,
+        "parsed": res.get("parsed", {}),
+        "response_text": res.get("response_text", ""),
+        "decision": res.get("decision", ""),
+    }
+
+
+@app.get("/api/training/list")
+async def api_training_list():
+    """Список сохранённых примеров обучения."""
+    rows = training.list_examples(limit=200)
+    return {"examples": rows, "count": len(rows)}
+
+
+@app.get("/api/training/count")
+async def api_training_count():
+    """Количество примеров обучения."""
+    return {"count": training.count()}
+
+
+@app.post("/api/training/delete")
+async def api_training_delete(body: Dict[str, Any]):
+    """Удалить пример обучения по ID."""
+    ex_id = str(body.get("id", ""))
+    ok = training.delete_example(ex_id)
+    return {"ok": ok}
+
+
+@app.get("/api/training/csv")
+async def api_training_csv():
+    """Скачать таблицу примеров обучения в CSV."""
+    from fastapi.responses import StreamingResponse
+    import io, csv
+
+    rows = training.list_examples(limit=10000)
+    buf = io.StringIO()
+    writer = csv.DictWriter(
+        buf,
+        fieldnames=training.FIELDS,
+        delimiter=";",
+        extrasaction="ignore",
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="training_examples.csv"'},
     )
 
 
