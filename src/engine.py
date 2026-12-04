@@ -116,6 +116,8 @@ class ToolAdvisorEngine:
         self._site_engine: Optional[CatalogSearchEngine] = None
         self._site_mtime = 0.0
         self._site_lock = threading.Lock()
+        # Lock for protecting mutable shared state (active_source, price_source_label, search_engine, custom_instructions)
+        self._state_lock = threading.Lock()
 
         if os.path.exists("smennie_plastini_ISO_tochenie_03.11.26.xlsx"):
             self.qtool_xlsx_path = "smennie_plastini_ISO_tochenie_03.11.26.xlsx"
@@ -160,9 +162,10 @@ class ToolAdvisorEngine:
                 if os.path.exists(bak):
                     os.replace(bak, path)
             return False, f"Не удалось пересобрать каталоги: {e}", self.get_catalog_stats()
-        self.search_engine.reload_catalog(CATALOG_BOTH_CSV, force=True)
-        self.active_source = "both"
-        self.price_source_label = "Оба источника: Rinscom.com + qtool.ru"
+        with self._state_lock:
+            self.search_engine.reload_catalog(CATALOG_BOTH_CSV, force=True)
+            self.active_source = "both"
+            self.price_source_label = "Оба источники: Rinscom.com + qtool.ru"
         st = self.get_catalog_stats()
         return True, f"Оба магазина пересобраны: {st['total']} поз., в наличии {st['in_stock']}", st
 
@@ -188,16 +191,18 @@ class ToolAdvisorEngine:
         dest = RINSCOM_DEFAULT_XLSX
         ok, msg = download_price_sale(dest, url=url)
         if ok:
-            self.price_xlsx_path = dest
-            self.active_source = "rinscom"
-            self.price_source_label = f"Rinscom.com ({url})"
+            with self._state_lock:
+                self.price_xlsx_path = dest
+                self.active_source = "rinscom"
+                self.price_source_label = f"Rinscom.com ({url})"
             stats = build_catalog(dest, CATALOG_RINSCOM_CSV, self.grades_path)
             if hasattr(self, "search_engine"):
                 self.search_engine.reload_catalog(CATALOG_RINSCOM_CSV, force=True)
             return True, f"✅ Rinscom.com: {msg} — в базе {stats['total']} поз. (в наличии: {stats['in_stock']})", self.get_catalog_stats()
         elif os.path.exists(CATALOG_RINSCOM_CSV) or os.path.exists(dest):
-            self.active_source = "rinscom"
-            self.price_source_label = "Rinscom.com (локальная база price_sale.xlsx)"
+            with self._state_lock:
+                self.active_source = "rinscom"
+                self.price_source_label = "Rinscom.com (локальная база price_sale.xlsx)"
             if not os.path.exists(CATALOG_RINSCOM_CSV):
                 build_catalog(dest, CATALOG_RINSCOM_CSV, self.grades_path)
             if hasattr(self, "search_engine"):
@@ -212,16 +217,18 @@ class ToolAdvisorEngine:
         dest = QTOOL_DEFAULT_XLSX
         ok, msg = download_qtool_price(dest, url=url)
         if ok:
-            self.qtool_xlsx_path = dest
-            self.active_source = "qtool"
-            self.price_source_label = f"qtool.ru ({url})"
+            with self._state_lock:
+                self.qtool_xlsx_path = dest
+                self.active_source = "qtool"
+                self.price_source_label = f"qtool.ru ({url})"
             stats = build_catalog(dest, CATALOG_QTOOL_CSV, self.grades_path)
             if hasattr(self, "search_engine"):
                 self.search_engine.reload_catalog(CATALOG_QTOOL_CSV, force=True)
             return True, f"✅ qtool.ru: {msg} — в базе {stats['total']} поз. (в наличии: {stats['in_stock']})", self.get_catalog_stats()
         elif os.path.exists(CATALOG_QTOOL_CSV) or os.path.exists(dest):
-            self.active_source = "qtool"
-            self.price_source_label = "qtool.ru (локальная база smennie_plastini_ISO_tochenie_03.11.26.xlsx)"
+            with self._state_lock:
+                self.active_source = "qtool"
+                self.price_source_label = "qtool.ru (локальная база smennie_plastini_ISO_tochenie_03.11.26.xlsx)"
             if not os.path.exists(CATALOG_QTOOL_CSV):
                 build_catalog(dest, CATALOG_QTOOL_CSV, self.grades_path)
             if hasattr(self, "search_engine"):
@@ -238,8 +245,9 @@ class ToolAdvisorEngine:
             if not os.path.exists(CATALOG_QTOOL_CSV) and os.path.exists(self.qtool_xlsx_path):
                 build_catalog(self.qtool_xlsx_path, CATALOG_QTOOL_CSV, self.grades_path)
             if os.path.exists(CATALOG_QTOOL_CSV):
-                self.active_source = "qtool"
-                self.price_source_label = f"qtool.ru ({os.path.basename(self.qtool_xlsx_path)})"
+                with self._state_lock:
+                    self.active_source = "qtool"
+                    self.price_source_label = f"qtool.ru ({os.path.basename(self.qtool_xlsx_path)})"
                 self.search_engine.reload_catalog(CATALOG_QTOOL_CSV)
                 st = self.get_catalog_stats()
                 return True, f"Активный источник: qtool.ru ({st['total']} поз., в наличии: {st['in_stock']})", st
@@ -251,8 +259,9 @@ class ToolAdvisorEngine:
                 if paths:
                     build_combined_catalog(paths, CATALOG_BOTH_CSV, self.grades_path)
             if os.path.exists(CATALOG_BOTH_CSV):
-                self.active_source = "both"
-                self.price_source_label = "Оба источника: Rinscom.com + qtool.ru"
+                with self._state_lock:
+                    self.active_source = "both"
+                    self.price_source_label = "Оба источники: Rinscom.com + qtool.ru"
                 self.search_engine.reload_catalog(CATALOG_BOTH_CSV)
                 st = self.get_catalog_stats()
                 return True, f"Активный источник: Оба магазина (Rinscom.com + qtool.ru) — {st['total']} поз. (в наличии: {st['in_stock']})", st
@@ -262,8 +271,9 @@ class ToolAdvisorEngine:
             if not os.path.exists(CATALOG_RINSCOM_CSV) and os.path.exists(self.price_xlsx_path):
                 build_catalog(self.price_xlsx_path, CATALOG_RINSCOM_CSV, self.grades_path)
             if os.path.exists(CATALOG_RINSCOM_CSV):
-                self.active_source = "rinscom"
-                self.price_source_label = f"Rinscom.com ({os.path.basename(self.price_xlsx_path)})"
+                with self._state_lock:
+                    self.active_source = "rinscom"
+                    self.price_source_label = f"Rinscom.com ({os.path.basename(self.price_xlsx_path)})"
                 self.search_engine.reload_catalog(CATALOG_RINSCOM_CSV)
                 st = self.get_catalog_stats()
                 return True, f"Активный источник: Rinscom.com ({st['total']} поз., в наличии: {st['in_stock']})", st
@@ -278,8 +288,9 @@ class ToolAdvisorEngine:
                 f.write(file_bytes)
             stats = build_catalog(dest, custom_csv, self.grades_path)
             fmt_label = "qtool.ru" if stats.get("detected_format") == "qtool" else "Rinscom 1C"
-            self.active_source = "qtool" if stats.get("detected_format") == "qtool" else "rinscom"
-            self.price_source_label = f"{filename} (формат {fmt_label})"
+            with self._state_lock:
+                self.active_source = "qtool" if stats.get("detected_format") == "qtool" else "rinscom"
+                self.price_source_label = f"{filename} (формат {fmt_label})"
             self.search_engine.reload_catalog(custom_csv, force=True)
             return True, f"Файл '{filename}' ({fmt_label}) успешно загружен: {stats['total']} поз. (в наличии: {stats['in_stock']})", self.get_catalog_stats()
         except Exception as e:
@@ -334,8 +345,9 @@ class ToolAdvisorEngine:
         }
 
     def set_custom_instructions(self, instructions: str):
-        self.reviewer.extra_rules = (instructions or "").strip()
-        self.custom_instructions = instructions.strip()
+        with self._state_lock:
+            self.reviewer.extra_rules = (instructions or "").strip()
+            self.custom_instructions = instructions.strip()
 
     def execute_tool(self, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         if tool_name == "search_products":
@@ -680,10 +692,22 @@ class ToolAdvisorEngine:
         positions = iso1832.split_positions(user_query)
         if len(positions) > 1:
             return self._process_multi(positions, allow_review)
+        
+        # Check request-level cache
+        from src.cache import get_request_cache
+        request_cache = get_request_cache()
+        cache_key = f"process_query:{user_query}"
+        cached = request_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        
         res = self.process_query_autonomous(user_query, allow_review=allow_review)
         res["provider"] = "site_catalog"
         res["model"] = "deterministic-catalog"
         res.setdefault("llm_status", "not_needed")
+        
+        # Cache the result
+        request_cache.set(cache_key, res)
         return res
 
     def _detect_search_args(self, user_query: str) -> Dict[str, Any]:
