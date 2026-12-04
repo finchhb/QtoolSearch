@@ -1495,9 +1495,6 @@ class CatalogSearchEngine:
             if a.get("diameter_mm"):
                 tol = 0.06 if a["diameter_mm"] < 10 else 0.11
                 out.append(("диаметр", True, lambda it: self._near(it["attrs"].get("diameter_mm"), a["diameter_mm"], tol)))
-            # Материал — жёсткий фильтр для свёрел/фрез/разверток, если указан явно (HSS, твердый сплав и т.д.)
-            if a.get("material") and fam == "drill":
-                out.append(("материал", True, lambda it: self._same_text(it["attrs"].get("material"), a["material"])))
             if a.get("teeth"):
                 out.append(("зубья", False, lambda it: self._int_eq(it["attrs"].get("teeth"), a["teeth"])))
             if a.get("shank_mm"):
@@ -2009,6 +2006,12 @@ class CatalogSearchEngine:
         pool = self.by_family.get(fam, [])
         if not pool:
             pool = self._related_pool(fam)
+        # Материал — нерелаксируемый фильтр для свёрел: если указан явно (HSS, твердый сплав и т.д.),
+        # оставляем только подходящие по материалу позиции, чтобы фильтр нельзя было ослабить.
+        a = q.attrs
+        if fam == "drill" and a.get("material"):
+            want_material = str(a["material"]).strip()
+            pool = [it for it in pool if self._same_text(it.get("attrs", {}).get("material"), want_material)]
         filters = self._filters(q, fam)
         hard = [(n, f) for n, is_hard, f in filters if is_hard]
         soft = [(n, f) for n, is_hard, f in filters if not is_hard]
