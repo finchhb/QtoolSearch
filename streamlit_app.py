@@ -462,9 +462,13 @@ def api_request(method: str, path: str, json_data: dict = None, timeout: int = 3
         else:
             resp = requests.post(url, json=json_data or {}, timeout=timeout)
         resp.raise_for_status()
-        return resp.json()
+        try:
+            return resp.json()
+        except ValueError:
+            st.error(f"❌ API вернул не-JSON ответ (статус {resp.status_code}). Убедитесь, что сервер запущен с актуальным кодом api.py.")
+            return None
     except requests.exceptions.ConnectionError:
-        st.error(f"❌ Не удалось подключиться к API по адресу {API_BASE}. Убедитесь, что сервер запущен.")
+        st.error(f"❌ Не удалось подключиться к API по адресу {API_BASE}. Убедитесь, что FastAPI сервер запущен.")
         return None
     except Exception as e:
         st.error(f"Ошибка API: {e}")
