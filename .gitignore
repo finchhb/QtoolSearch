@@ -16,3 +16,6 @@ data/eval_report.csv
 data/eval_training_report.csv
 data/review_log.jsonl
 data/rates.json
+
+# Gbrain external agent memory (local, per-machine)
+.gbrain/
