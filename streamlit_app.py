@@ -24,11 +24,48 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# API base URL (can be overridden via env var or secrets)
+# API base URL
 try:
     API_BASE = st.secrets.get("API_BASE", "http://localhost:8001")
 except:
     API_BASE = "http://localhost:8001"
+
+
+# ─── Constants ───
+ISO_OPTIONS = {
+    "": "— Выберите применяемость (ISO) —",
+    "P": "ISO P — Сталь (углеродистая, легированная)",
+    "M": "ISO M — Нержавеющая сталь",
+    "K": "ISO K — Чугун",
+    "N": "ISO N — Алюминий и цветные металлы",
+    "S": "ISO S — Жаропрочные сплавы / Титан",
+    "H": "ISO H — Закалённая сталь",
+}
+
+ISO_LABELS = {
+    "P": "P — сталь",
+    "M": "M — нержавеющая",
+    "K": "K — чугун",
+    "N": "N — цветные",
+    "S": "S — титан/жаропрочные",
+    "H": "H — закалённые",
+}
+
+SHAPE_LABELS = {
+    "": "— не менять —",
+    "C": "C — ромб 80°",
+    "D": "D — ромб 55°",
+    "T": "T — треугольник 60°",
+    "S": "S — квадрат 90°",
+    "R": "R — круглая",
+}
+
+OPERATION_LABELS = {
+    "": "— не менять —",
+    "finishing": "чистовая",
+    "semi_finishing": "получистовая",
+    "roughing": "черновая",
+}
 
 
 # ─── CSS: Qtool.ru фирменный стиль ───
@@ -47,13 +84,11 @@ st.markdown("""
     --text-secondary: #475569;
 }
 
-/* Global fonts */
 html, body, [class*="css"] {
     font-family: 'Golos Text', sans-serif !important;
     background-color: var(--bg-page);
 }
 
-/* Hide default Streamlit header */
 header[data-testid="stHeader"] {
     background-color: var(--bg-header) !important;
     border-bottom: 3px solid var(--brand-orange);
@@ -61,7 +96,6 @@ header[data-testid="stHeader"] {
 #MainMenu {visibility: hidden;}
 footer {visibility: hidden;}
 
-/* Qtool banner */
 .qtool-banner {
     background-color: #132238;
     color: #FFFFFF;
@@ -96,7 +130,6 @@ footer {visibility: hidden;}
     text-decoration: underline;
 }
 
-/* Textarea - resizable, larger */
 div[data-testid="stTextArea"] textarea {
     font-family: 'Golos Text', sans-serif !important;
     font-size: 15px !important;
@@ -118,7 +151,6 @@ div[data-testid="stTextArea"] label {
     font-weight: 500 !important;
 }
 
-/* Primary button - Qtool orange */
 div.stButton > button[kind="primary"] {
     background-color: #FF5A00 !important;
     border-color: #FF5A00 !important;
@@ -134,7 +166,6 @@ div.stButton > button[kind="primary"]:hover {
     border-color: #E04E00 !important;
 }
 
-/* Secondary buttons */
 div.stButton > button:not([kind="primary"]) {
     background-color: #FFFFFF !important;
     border: 1px solid #CBD5E1 !important;
@@ -150,7 +181,6 @@ div.stButton > button:not([kind="primary"]):hover {
     border-color: #94A3B8 !important;
 }
 
-/* File uploader */
 div[data-testid="stFileUploader"] {
     background-color: #FFFFFF !important;
     border: 2px dashed #CBD5E1 !important;
@@ -165,13 +195,11 @@ div[data-testid="stFileUploader"] label {
     font-size: 13px !important;
 }
 
-/* Checkbox */
 div[data-testid="stCheckbox"] label {
     font-size: 13px !important;
     color: var(--text-secondary) !important;
 }
 
-/* Product card */
 .product-card {
     background: #FFFFFF;
     border: 1px solid #CBD5E1;
@@ -231,7 +259,6 @@ div[data-testid="stCheckbox"] label {
 .stock-low { background: #FEF3C7; color: #92400E; }
 .stock-none { background: #FEE2E2; color: #991B1B; }
 
-/* Intent pill */
 .intent-pill {
     background: #EFF6FF;
     border: 1px solid #BFDBFE;
@@ -243,7 +270,6 @@ div[data-testid="stCheckbox"] label {
     color: #1E40AF;
 }
 
-/* Batch results table */
 .batch-table {
     width: 100%;
     border-collapse: collapse;
@@ -270,7 +296,6 @@ div[data-testid="stCheckbox"] label {
     font-size: 12.5px;
 }
 
-/* Section headers */
 .section-title {
     font-size: 16px;
     font-weight: 700;
@@ -281,7 +306,6 @@ div[data-testid="stCheckbox"] label {
     display: inline-block;
 }
 
-/* Download button */
 div[data-testid="stDownloadButton"] > button {
     background-color: #132238 !important;
     border-color: #132238 !important;
@@ -292,13 +316,11 @@ div[data-testid="stDownloadButton"] > button:hover {
     border-color: #0D1A2A !important;
 }
 
-/* Expander */
 details summary {
     font-weight: 600 !important;
     color: var(--text-primary) !important;
 }
 
-/* Metric cards */
 div[data-testid="metric-container"] {
     background: #FFFFFF !important;
     border: 1px solid #CBD5E1 !important;
@@ -314,13 +336,11 @@ div[data-testid="metric-container"] [data-testid="stMetricValue"] {
     color: #132238 !important;
 }
 
-/* Scrollbar */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: #F1F5F9; }
 ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
 
-/* Copy button - small icon button on product cards */
 .copy-btn {
     background: #FFFFFF;
     border: 1px solid #CBD5E1;
@@ -345,7 +365,6 @@ div[data-testid="metric-container"] [data-testid="stMetricValue"] {
     color: #FFFFFF;
 }
 
-/* Source selector */
 .source-selector {
     background: #FFFFFF;
     border: 1px solid #CBD5E1;
@@ -357,21 +376,7 @@ div[data-testid="metric-container"] [data-testid="stMetricValue"] {
     gap: 12px;
     flex-wrap: wrap;
 }
-.source-badge {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 12px;
-    padding: 4px 10px;
-    border-radius: 4px;
-    background: #EAEFF5;
-    color: #132238;
-    font-weight: 600;
-}
-.source-badge.active {
-    background: #FF5A00;
-    color: #FFFFFF;
-}
 
-/* Training section */
 .training-section {
     background: #FFFFFF;
     border: 1px solid #CBD5E1;
@@ -384,18 +389,12 @@ div[data-testid="metric-container"] [data-testid="stMetricValue"] {
     font-size: 16px;
     color: #132238;
 }
-.training-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-}
 .training-note {
     font-size: 12px;
     color: var(--text-secondary);
     margin-top: 8px;
 }
 
-/* Status indicator */
 .status-indicator {
     display: flex;
     align-items: center;
@@ -424,37 +423,30 @@ div[data-testid="metric-container"] [data-testid="stMetricValue"] {
 
 
 # ─── Session State Initialization ───
-if "query_text" not in st.session_state:
-    st.session_state.query_text = ""
-if "editor_expanded" not in st.session_state:
-    st.session_state.editor_expanded = False
-if "last_uploaded" not in st.session_state:
-    st.session_state.last_uploaded = None
-if "batch_results" not in st.session_state:
-    st.session_state.batch_results = None
-if "single_result" not in st.session_state:
-    st.session_state.single_result = None
-if "debug_mode" not in st.session_state:
-    st.session_state.debug_mode = False
-if "active_source" not in st.session_state:
-    st.session_state.active_source = "both"
-if "source_status" not in st.session_state:
-    st.session_state.source_status = None
-if "training_open" not in st.session_state:
-    st.session_state.training_open = False
-if "train_query" not in st.session_state:
-    st.session_state.train_query = ""
-if "train_correct_skus" not in st.session_state:
-    st.session_state.train_correct_skus = ""
-if "train_correct_name" not in st.session_state:
-    st.session_state.train_correct_name = ""
-if "train_parsed" not in st.session_state:
-    st.session_state.train_parsed = {}
+DEFAULTS = {
+    "query_text": "",
+    "editor_expanded": False,
+    "last_uploaded": None,
+    "batch_results": None,
+    "single_result": None,
+    "debug_mode": False,
+    "active_source": "both",
+    "source_status": None,
+    "training_open": False,
+    "train_query": "",
+    "train_correct_skus": "",
+    "train_correct_name": "",
+    "train_parsed": {},
+    "source_initialized": False,
+}
+for k, v in DEFAULTS.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
 
 
 # ─── Helper Functions ───
 def api_request(method: str, path: str, json_data: dict = None, timeout: int = 30):
-    """Make a request to the FastAPI backend."""
+    """Make a request to the FastAPI backend with consistent error handling."""
     url = f"{API_BASE}{path}"
     try:
         if method == "GET":
@@ -473,6 +465,11 @@ def api_request(method: str, path: str, json_data: dict = None, timeout: int = 3
     except Exception as e:
         st.error(f"Ошибка API: {e}")
         return None
+
+
+def api_post_json(path: str, payload: dict, timeout: int = 30):
+    """Convenience wrapper for POST JSON via api_request."""
+    return api_request("POST", path, json_data=payload, timeout=timeout)
 
 
 def handle_auto_format():
@@ -510,7 +507,7 @@ def fetch_source_status():
 
 def switch_source(source: str):
     """Switch price source on backend."""
-    data = api_request("POST", "/api/source/switch", {"source": source})
+    data = api_post_json("/api/source/switch", {"source": source})
     if data and data.get("ok"):
         st.session_state.active_source = source
         st.success(f"✅ Источник переключён: {data.get('message', source)}")
@@ -521,7 +518,7 @@ def switch_source(source: str):
 
 def sync_prices(source: str = "all"):
     """Sync price lists from backend."""
-    data = api_request("POST", "/api/sync", {"source": source})
+    data = api_post_json("/api/sync", {"source": source})
     if data and data.get("ok"):
         st.success(f"✅ {data.get('message', 'Прайсы обновлены')}")
         fetch_source_status()
@@ -542,34 +539,48 @@ def run_search():
     with st.spinner("Поиск в каталоге Qtool.ru..."):
         try:
             if is_batch:
-                response = requests.post(
-                    f"{API_BASE}/api/batch-search",
-                    json={"queries": [i.query for i in items], "debug": st.session_state.get("debug_mode", False)},
-                    timeout=30
-                )
+                data = api_post_json("/api/batch-search", {
+                    "queries": [i.query for i in items],
+                    "debug": st.session_state.get("debug_mode", False),
+                })
             else:
-                response = requests.post(
-                    f"{API_BASE}/api/search",
-                    json={"query": st.session_state.query_text, "debug": st.session_state.get("debug_mode", False)},
-                    timeout=30
-                )
-            response.raise_for_status()
-            data = response.json()
+                data = api_post_json("/api/search", {
+                    "query": st.session_state.query_text,
+                    "debug": st.session_state.get("debug_mode", False),
+                })
 
-            if is_batch:
-                st.session_state.batch_results = data
-                st.session_state.single_result = None
-            else:
-                st.session_state.single_result = data
-                st.session_state.batch_results = None
-
-        except requests.exceptions.ConnectionError:
-            st.error(f"❌ Не удалось подключиться к API. Убедитесь, что FastAPI сервер запущен на {API_BASE}.")
+            if data:
+                if is_batch:
+                    st.session_state.batch_results = data
+                    st.session_state.single_result = None
+                else:
+                    st.session_state.single_result = data
+                    st.session_state.batch_results = None
         except Exception as e:
             st.error(f"Ошибка поиска: {e}")
 
 
-def copy_button(text: str, key: str, label: str = "Скопировать"):
+def refine_search(base_code: str, iso_group: str, results_container: dict = None, line_num: str = None):
+    """Refine insert search by ISO group. Updates results_container if provided."""
+    data = api_post_json("/api/search/refine", {
+        "base_code": base_code,
+        "iso_group": iso_group,
+        "limit": 5,
+    })
+    if data and results_container is not None and line_num is not None:
+        for idx, res in enumerate(results_container.get("results", [])):
+            if res.get("line_num") == line_num:
+                results_container["results"][idx]["matches"] = data.get("matches", [])
+                results_container["results"][idx]["selected_iso_group"] = iso_group
+                break
+        st.session_state.batch_results = results_container
+        st.rerun()
+    elif data:
+        st.success(f"✅ Найдено {data.get('total_found', 0)} пластин по ISO {iso_group}")
+    return data
+
+
+def copy_button(text: str, key: str, label: str = "Позицию"):
     """Render a copy button that copies text to clipboard via Streamlit."""
     if st.button(f"📋 {label}", key=key, use_container_width=False):
         st.session_state["_copy_text"] = text
@@ -577,6 +588,72 @@ def copy_button(text: str, key: str, label: str = "Скопировать"):
         st.info(f"✅ Скопировано: {text[:80]}{'...' if len(text) > 80 else ''}")
 
 
+def render_product_card(p: Dict[str, Any], copy_key: str, copy_label: str = "Позицию",
+                        show_brand: bool = True, show_stock: bool = True,
+                        price_prefix: str = ""):
+    """Render a single product card with copy button. Returns None."""
+    stock = p.get("stock", 0)
+    stock_class = "stock-ok" if stock > 10 else ("stock-low" if stock > 0 else "stock-none")
+    stock_text = f"В наличии: {stock} шт." if stock else "Нет в наличии"
+
+    sku = p.get("sku", "—")
+    name = p.get("name", "Без названия")
+    price = p.get("price", 0)
+    brand = p.get("brand", "—")
+    url = p.get("qtool_url", p.get("url", "#"))
+
+    copy_text = f"{name}\nАртикул: {sku}"
+    if show_brand:
+        copy_text += f"\nБренд: {brand}"
+    copy_text += f"\nЦена: {price:,.0f} ₽"
+    if show_stock:
+        copy_text += f"\nСклад: {stock_text}"
+    copy_text += f"\nСсылка: {url}"
+
+    st.markdown(f"""
+    <div class="product-card">
+        <div class="product-main">
+            <div class="product-name">{name}</div>
+            <div class="product-meta">
+                <span class="mono-badge">{sku}</span>
+                {f'<span>Бренд: {brand}</span>' if show_brand else ''}
+                {f'<span class="{stock_class} product-stock">{stock_text}</span>' if show_stock else ''}
+            </div>
+        </div>
+        <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
+            <div class="product-price">{price_prefix}{price:,.0f} ₽</div>
+            <a href="{url}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть в каталоге →</a>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    col_copy, _ = st.columns([1, 4])
+    with col_copy:
+        copy_button(copy_text, copy_key, copy_label)
+
+
+def render_iso_selector(base_code: str, key_prefix: str, current_selection: str = "",
+                        on_change=None, callback_args=None):
+    """Render ISO group selection dropdown. Returns selected ISO or None."""
+    st.markdown(f"### 🎯 Требуется выбор применяемости (ISO) для **{base_code}**")
+
+    selected_iso = st.selectbox(
+        f"Применяемость для {base_code}",
+        options=list(ISO_OPTIONS.keys()),
+        format_func=lambda k: ISO_OPTIONS[k],
+        key=f"{key_prefix}_iso_select",
+        index=list(ISO_OPTIONS.keys()).index(current_selection) if current_selection in ISO_OPTIONS else 0,
+    )
+
+    if selected_iso and selected_iso != current_selection:
+        if on_change:
+            on_change(selected_iso, **(callback_args or {}))
+        else:
+            st.info(f"Выбрана применяемость: {ISO_OPTIONS[selected_iso]}")
+    return selected_iso
+
+
+# ─── Result Renderers ───
 def render_single_result(result: Dict[str, Any]):
     """Render single query result."""
     if not result:
@@ -588,87 +665,32 @@ def render_single_result(result: Dict[str, Any]):
     st.markdown(f'<div class="section-title">Результаты: найдено {total}</div>', unsafe_allow_html=True)
 
     if result.get("group"):
-        st.markdown(f'<div class="intent-pill">🎯 Категория: <strong>{result["group"]}</strong>{" → " + result.get("sub_category", "") if result.get("sub_category") else ""}</div>', unsafe_allow_html=True)
+        sub = result.get("sub_category", "")
+        st.markdown(f'<div class="intent-pill">🎯 Категория: <strong>{result["group"]}</strong>{" → " + sub if sub else ""}</div>', unsafe_allow_html=True)
 
-    # v5: ISO group selection for unknown grade in single search
+    # ISO group selection for unknown grade
     if result.get("needs_iso_selection") and result.get("base_code"):
-        st.markdown(f"### 🎯 Требуется выбор применяемости (ISO) для **{result.get('base_code')}**")
-
-        iso_options = {
-            "": "— Выберите применяемость (ISO) —",
-            "P": "ISO P — Сталь (углеродистая, легированная)",
-            "M": "ISO M — Нержавеющая сталь",
-            "K": "ISO K — Чугун",
-            "N": "ISO N — Алюминий и цветные металлы",
-            "S": "ISO S — Жаропрочные сплавы / Титан",
-            "H": "ISO H — Закалённая сталь",
-        }
-
-        selected_iso = st.selectbox(
-            f"Применяемость для {result.get('base_code')}",
-            options=list(iso_options.keys()),
-            format_func=lambda k: iso_options[k],
-            key="single_iso_select",
+        render_iso_selector(
+            result.get("base_code"),
+            "single",
+            current_selection="",
+            on_change=lambda iso, **kw: refine_search(
+                result.get("base_code"), iso,
+                results_container={"results": [result]},
+                line_num="single"
+            )
         )
-
-        if selected_iso:
-            with st.spinner(f"Поиск пластин {result.get('base_code')} по ISO {selected_iso}..."):
-                try:
-                    response = requests.post(
-                        f"{API_BASE}/api/search/refine",
-                        json={
-                            "base_code": result.get("base_code"),
-                            "iso_group": selected_iso,
-                            "limit": 5
-                        },
-                        timeout=30
-                    )
-                    response.raise_for_status()
-                    refine_data = response.json()
-                    products = refine_data.get("matches", [])
-                    st.success(f"✅ Найдено {refine_data.get('total_found', 0)} пластин по ISO {selected_iso}")
-                except Exception as e:
-                    st.error(f"Ошибка при уточнении поиска: {e}")
+        # Re-read products after potential ISO refinement
+        products = result.get("items", [])
+        if not products:
+            return
 
     if not products:
         st.info("Совпадений не найдено. Попробуйте изменить запрос.")
         return
 
     for idx, p in enumerate(products):
-        stock = p.get("stock", 0)
-        stock_class = "stock-ok" if stock > 10 else ("stock-low" if stock > 0 else "stock-none")
-        stock_text = f"В наличии: {stock} шт." if stock else "Нет в наличии"
-
-        sku = p.get("sku", "—")
-        name = p.get("name", "Без названия")
-        price = p.get("price", 0)
-        brand = p.get("brand", "—")
-        url = p.get("qtool_url", p.get("url", "#"))
-
-        # Build copy text for this position
-        copy_text = f"{name}\nАртикул: {sku}\nБренд: {brand}\nЦена: {price:,.0f} ₽\nСклад: {stock_text}\nСсылка: {url}"
-
-        st.markdown(f"""
-        <div class="product-card">
-            <div class="product-main">
-                <div class="product-name">{name}</div>
-                <div class="product-meta">
-                    <span class="mono-badge">{sku}</span>
-                    <span>Бренд: {brand}</span>
-                    <span class="{stock_class} product-stock">{stock_text}</span>
-                </div>
-            </div>
-            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
-                <div class="product-price">{price:,.0f} ₽</div>
-                <a href="{url}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть в каталоге →</a>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        # Copy button under each product card
-        col_copy, _ = st.columns([1, 4])
-        with col_copy:
-            copy_button(copy_text, f"copy_single_{idx}", "Позицию")
+        render_product_card(p, copy_key=f"copy_single_{idx}")
 
 
 def render_batch_results(data: Dict[str, Any]):
@@ -736,118 +758,59 @@ def render_batch_results(data: Dict[str, Any]):
     # Expandable details per line with copy icons
     for r in results:
         matches = r.get("matches", [])
+        line_num = r.get("line_num", "0")
 
-        # v5: ISO group selection for unknown grade
+        # ISO group selection for unknown grade
         if r.get("needs_iso_selection") and r.get("base_code"):
-            st.markdown(f"### 🎯 {r.get('line_num')}. {r.get('raw_query')} — **Требуется выбор применяемости (ISO)**")
+            st.markdown(f"### 🎯 {line_num}. {r.get('raw_query')} — **Требуется выбор применяемости (ISO)**")
 
-            iso_options = {
-                "": "— Выберите применяемость (ISO) —",
-                "P": "ISO P — Сталь (углеродистая, легированная)",
-                "M": "ISO M — Нержавеющая сталь",
-                "K": "ISO K — Чугун",
-                "N": "ISO N — Алюминий и цветные металлы",
-                "S": "ISO S — Жаропрочные сплавы / Титан",
-                "H": "ISO H — Закалённая сталь",
-            }
-
-            select_key = f"iso_select_{r.get('line_num', '0')}"
-            current_selection = st.session_state.get(select_key, "")
-
-            selected_iso = st.selectbox(
-                f"Применяемость для {r.get('base_code')}",
-                options=list(iso_options.keys()),
-                format_func=lambda k: iso_options[k],
-                key=select_key,
-                index=list(iso_options.keys()).index(current_selection) if current_selection in iso_options else 0,
+            current_iso = st.session_state.get(f"iso_select_{line_num}", "")
+            render_iso_selector(
+                r.get("base_code"),
+                f"batch_{line_num}",
+                current_selection=current_iso,
+                on_change=lambda iso, **kw: refine_search(
+                    r.get("base_code"), iso,
+                    results_container=st.session_state.batch_results,
+                    line_num=line_num
+                )
             )
-
-            if selected_iso and selected_iso != current_selection:
-                with st.spinner(f"Поиск пластин {r.get('base_code')} по ISO {selected_iso}..."):
-                    try:
-                        response = requests.post(
-                            f"{API_BASE}/api/search/refine",
-                            json={
-                                "base_code": r.get("base_code"),
-                                "iso_group": selected_iso,
-                                "limit": 5
-                            },
-                            timeout=30
-                        )
-                        response.raise_for_status()
-                        refine_data = response.json()
-
-                        if "batch_results" in st.session_state and st.session_state.batch_results:
-                            for idx, res in enumerate(st.session_state.batch_results.get("results", [])):
-                                if res.get("line_num") == r.get("line_num"):
-                                    st.session_state.batch_results["results"][idx]["matches"] = refine_data.get("matches", [])
-                                    st.session_state.batch_results["results"][idx]["selected_iso_group"] = selected_iso
-                                    break
-
-                        st.success(f"✅ Найдено {refine_data.get('total_found', 0)} пластин по ISO {selected_iso}")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"Ошибка при уточнении поиска: {e}")
 
             if matches:
                 with st.expander(f"📋 Варианты ({len(matches)} шт.)", expanded=True):
                     for p in matches[:5]:
-                        stock = p.get("stock", 0)
-                        stock_class = "stock-ok" if stock > 10 else ("stock-low" if stock > 0 else "stock-none")
-                        sku = p.get("sku", "—")
-                        name = p.get("name", "Без названия")
-                        copy_text = f"{name}\nАртикул: {sku}\nЦена: {p.get('price', 0):,.0f} ₽\nСклад: {stock} шт."
-                        st.markdown(f"""
-                        <div class="product-card">
-                            <div class="product-main">
-                                <div class="product-name">{name}</div>
-                                <div class="product-meta">
-                                    <span class="mono-badge">{sku}</span>
-                                    <span>Бренд: {p.get('brand', '—')}</span>
-                                    <span class="{stock_class} product-stock">В наличии: {stock} шт.</span>
-                                </div>
-                            </div>
-                            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
-                                <div class="product-price">{p.get('price', 0):,.0f} ₽</div>
-                                <a href="{p.get('qtool_url', p.get('url', '#'))}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть →</a>
-                            </div>
-                        </div>
-                        """, unsafe_allow_html=True)
-                        col_copy, _ = st.columns([1, 4])
-                        with col_copy:
-                            copy_button(copy_text, f"copy_batch_iso_{r.get('line_num', '0')}_{matches.index(p)}", "Позицию")
+                        render_product_card(
+                            p,
+                            copy_key=f"copy_batch_iso_{line_num}_{matches.index(p)}",
+                            show_brand=True,
+                            show_stock=True,
+                        )
             continue
 
         if matches:
-            with st.expander(f"📋 {r.get('line_num')}. {r.get('raw_query')} — {len(matches)} вариантов"):
+            with st.expander(f"📋 {line_num}. {r.get('raw_query')} — {len(matches)} вариантов"):
                 for p in matches[:5]:
-                    stock = p.get("stock", 0)
-                    stock_class = "stock-ok" if stock > 10 else ("stock-low" if stock > 0 else "stock-none")
-                    sku = p.get("sku", "—")
-                    name = p.get("name", "Без названия")
-                    copy_text = f"{name}\nАртикул: {sku}\nЦена: {p.get('price', 0):,.0f} ₽\nСклад: {stock} шт."
-                    st.markdown(f"""
-                    <div class="product-card">
-                        <div class="product-main">
-                            <div class="product-name">{name}</div>
-                            <div class="product-meta">
-                                <span class="mono-badge">{sku}</span>
-                                <span>Бренд: {p.get('brand', '—')}</span>
-                                <span class="{stock_class} product-stock">В наличии: {stock} шт.</span>
-                            </div>
-                        </div>
-                        <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
-                            <div class="product-price">{p.get('price', 0):,.0f} ₽</div>
-                            <a href="{p.get('qtool_url', p.get('url', '#'))}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть →</a>
-                        </div>
-                    </div>
-                    """, unsafe_allow_html=True)
-                    col_copy, _ = st.columns([1, 4])
-                    with col_copy:
-                        copy_button(copy_text, f"copy_batch_{r.get('line_num', '0')}_{matches.index(p)}", "Позицию")
+                    render_product_card(
+                        p,
+                        copy_key=f"copy_batch_{line_num}_{matches.index(p)}",
+                        show_brand=True,
+                        show_stock=True,
+                    )
 
 
 # ─── Parser Training Interface ───
+@st.cache_data(ttl=300)
+def _cached_training_count():
+    """Cached training example count."""
+    return api_request("GET", "/api/training/count")
+
+
+@st.cache_data(ttl=300)
+def _cached_training_csv():
+    """Cached training CSV download."""
+    return api_request("GET", "/api/training/csv")
+
+
 def render_training_interface():
     """Render the parser training interface with correct answers window."""
     st.markdown('<div class="training-section">', unsafe_allow_html=True)
@@ -894,7 +857,6 @@ def render_training_interface():
     st.markdown("### ✅ Указать правильный ответ")
     st.markdown("Заполните эталонные значения для этого запроса:")
 
-    # Auto-fill from parsed result
     parsed = st.session_state.train_parsed
 
     col1, col2 = st.columns(2)
@@ -902,20 +864,20 @@ def render_training_interface():
         correct_iso = st.selectbox(
             "Правильная группа ISO",
             options=["", "P", "M", "K", "N", "S", "H"],
-            format_func=lambda x: {"": "— не менять —", "P": "P — сталь", "M": "M — нержавеющая", "K": "K — чугун", "N": "N — цветные", "S": "S — титан/жаропрочные", "H": "H — закалённые"}[x],
-            index=0 if not parsed.get("iso") else ["", "P", "M", "K", "N", "S", "H"].index(parsed.get("iso", "")) if parsed.get("iso") in ["P", "M", "K", "N", "S", "H"] else 0,
+            format_func=lambda x: {"": "— не менять —", **ISO_LABELS}[x],
+            index=0 if not parsed.get("iso") else (["", "P", "M", "K", "N", "S", "H"].index(parsed.get("iso", "")) if parsed.get("iso") in ["P", "M", "K", "N", "S", "H"] else 0),
             key="train_iso",
         )
         correct_operation = st.selectbox(
             "Правильный вид обработки",
             options=["", "finishing", "semi_finishing", "roughing"],
-            format_func=lambda x: {"": "— не менять —", "finishing": "чистовая", "semi_finishing": "получистовая", "roughing": "черновая"}[x],
+            format_func=lambda x: OPERATION_LABELS[x],
             key="train_operation",
         )
         correct_shape = st.selectbox(
             "Форма пластины (ISO)",
             options=["", "C", "D", "V", "E", "M", "T", "W", "S", "R", "H", "O", "P", "L", "A", "B", "K"],
-            format_func=lambda x: {"": "— не менять —", "C": "C — ромб 80°", "D": "D — ромб 55°", "T": "T — треугольник 60°", "S": "S — квадрат 90°", "R": "R — круглая"}.get(x, f"{x} — не менять") if x else "— не менять —",
+            format_func=lambda x: SHAPE_LABELS.get(x, f"{x} — не менять") if x else "— не менять —",
             key="train_shape",
         )
 
@@ -987,18 +949,18 @@ def render_training_interface():
                     st.error(f"❌ Ошибка сохранения: {data.get('message', 'неизвестная ошибка')}")
 
     with col_dl:
-        data = api_request("GET", "/api/training/csv")
-        if data:
+        csv_data = _cached_training_csv()
+        if csv_data:
             st.download_button(
                 label="⬇ Скачать training_examples.csv",
-                data=data,
+                data=csv_data,
                 file_name="training_examples.csv",
                 mime="text/csv",
                 use_container_width=True,
             )
 
-    # Show saved examples count
-    count_data = api_request("GET", "/api/training/count")
+    # Show saved examples count (cached)
+    count_data = _cached_training_count()
     if count_data:
         st.markdown(f'<div class="training-note">📊 Сохранено примеров обучения: <b>{count_data.get("count", 0)}</b></div>', unsafe_allow_html=True)
 
@@ -1055,7 +1017,7 @@ with col_src5:
 st.markdown('</div>', unsafe_allow_html=True)
 
 # Auto-sync on first load
-if "source_initialized" not in st.session_state:
+if not st.session_state.source_initialized:
     fetch_source_status()
     st.session_state.source_initialized = True
 
