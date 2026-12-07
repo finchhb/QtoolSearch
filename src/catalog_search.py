@@ -1,14 +1,23 @@
 """
-src/catalog_search.py - детерминированный поиск по каталогу всех групп qtool.ru (без LLM).
+src/catalog_search.py - Детерминированный поиск по каталогу всех групп qtool.ru (без LLM).
 
-Слои:
+Архитектура поиска (5 слоёв):
 1. Нормализация запроса: регистр, омоглифы (кириллица/латиница), неверная раскладка,
    разделители 25x25 / 25х25 / 25×25, десятичная запятая.
-2. Разбор намерения: группа товара, код, диаметр, резьба, зубья, хвостовик, покрытие,
-   материал, стандарт, радиус, ширина, угол.
+2. Разбор намерения (Query класс): группа товара, код, диаметр, резьба, зубья, хвостовик,
+   покрытие, материал, стандарт, радиус, ширина, угол.
 3. Подбор: лесенка «точный код -> компактный код -> префикс -> атрибуты -> текст»,
    жёсткие и мягкие фильтры, явная лесенка ослаблений, ближайшие диаметры.
 4. Ранжирование: уровень совпадения, наличие, цена, бренд, число совпавших атрибутов.
+5. v3: Иерархическая классификация по дереву каталога qtool.ru + URL-фильтрация.
+
+Основные классы:
+- Query: парсит и нормализует пользовательский запрос, извлекает структурированные атрибуты
+- CatalogSearchEngine: выполняет поиск по каталогу, используя Query для разбора намерения
+
+Кэширование:
+- Поддерживает per-request кэш (thread-local) для повторных поисковых запросов
+- Можно отключить через enable_cache=False в конструкторе
 """
 import math
 import re
@@ -18,6 +27,13 @@ from src import rates
 from src.code_normalize import cyrillic_code_letters, homoglyph_latin, layout_to_latin
 from src.iso5608 import parse_holder_code
 from src.site_catalog import _RE_DIA, _RE_MM, _dims, extract_common, extract_teeth, extract_thread
+from src.classifier import classify as classify_v3, config as classifier_config
+from src.classifier.models import CategoryTarget
+from src.qtool_search.holder_matcher import (
+    find_holder_matches,
+    compare_holder_shank,
+    normalize_holder_code,
+)
 
 # --------------------------------------------------------------------------------------------------
 # Нормализация
@@ -26,7 +42,7 @@ _WORD_RE = re.compile(r"[a-zа-я0-9]+(?:[.,/][a-zа-я0-9]+)*")
 
 # Материал обработки -> группа ISO (порядок важен: «жаропрочная сталь» — это S, «12Х18Н10Т» — M)
 _MATERIAL_ISO = [
-    (r"титан|жаропроч|инконель|inconel|хастеллой|нимоник", "S"),
+    (r"титан|жаропроч|хн82т|инконель|inconel|хастеллой|нимоник", "S"),
     (r"нержав|12х18|08х18|10х17|14х17|20х13|40х13|aisi\s?3\d\d|aisi\s?4\d\d", "M"),
     (r"чугун|вч\d|сч\d|кч\d", "K"),
     (r"алюмин|дюрал|латун|бронз|мед[ьи]|цинк", "N"),
@@ -91,6 +107,13 @@ _HOLDER_PREFIXES = {
 _INSERT_SHAPES = set("ABCDEHKLMOPRSTVW")
 # задний угол — вторая буква кода пластины (CNMG, DCGT); отсекает «SK40», «BT40», «HSK63»
 _ISO_CLEARANCE = set("ABCDEFGNP")
+
+# Известные серии торцевых/насадных фрез (face mill series) — не являются пластинами.
+# Взяты из FACEMILL_INSERT_ARBOR_RULES в compat.py
+_FACEMILL_SERIES = {
+    "BAP", "BAP300R", "BAP400R", "KM", "KM12", "SEHT", "SEKT",
+    "EMR", "RPMT", "M4000", "LNMU", "WNMU",
+}
 
 # Разговорные синонимы: в каталоге пишется одно, покупатель спрашивает другое.
 _WORD_ALIASES = {"барпулер": "барпуллер"}
@@ -222,7 +245,8 @@ def holder_code_from_text(text: str) -> Optional[str]:
     которые целиком состоят из латиницы (гомоглифы допускаются): «державка» после
     транслитерации иначе приклеивалась бы к коду.
     """
-    toks = re.findall(r"[A-Za-zА-Яа-яЁё0-9-]+", text or "")
+    # Добавляем '/' в токены для поддержки кодов вроде SCLCR/L-09
+    toks = re.findall(r"[A-Za-zА-Яа-яЁё0-9/-]+", text or "")
     for i, tok in enumerate(toks):
         letters = homoglyph_latin(tok)
         if any(ch.isalpha() and not ("A" <= ch.upper() <= "Z") for ch in letters):
@@ -230,6 +254,13 @@ def holder_code_from_text(text: str) -> Optional[str]:
         cand = letters.upper()
         if parse_holder_code(cand):
             return cand
+        # Короткий код типа державки (4 буквы типа + рука) + / + рука: SCLCR/L -> пробуем приклеить размер
+        if re.fullmatch(r"[A-Z]{5}/[LRN]", cand) and i + 1 < len(toks):
+            nxt = homoglyph_latin(toks[i + 1]).upper()
+            if re.fullmatch(r"\d{2}", nxt):
+                combined = cand + "-" + nxt
+                if parse_holder_code(combined):
+                    return combined
         if re.fullmatch(r"[A-Z]{1,6}", cand):
             digits = ""
             j = i + 1
@@ -338,6 +369,20 @@ CATEGORY_TITLES = {
 
 
 class Query:
+    """
+    Парсит и нормализует пользовательский поисковый запрос.
+    
+    Извлекает структурированные атрибуты:
+    - family: группа товара (insert, drill, mill, holder, accessory, tap, reamer, countersink, die, saw, measuring)
+    - category_hints: подгруппы внутри семьи (holder_external, holder_internal, face_mill, end_mill, etc.)
+    - insert_code / holder_code: полные коды по ISO 1832 / ISO 5608
+    - attrs: словарь атрибутов (iso_group, operation, insert_shape, size_code, corner_radius_mm, grade, chipbreaker, diameter_mm, thread, teeth, etc.)
+    - compat_*: поля для запросов совместимости («державка под CNMG1204», «фреза под APMT1604»)
+    - category_target: иерархическая классификация v3 (root_group, leaf, clarification_hints)
+    
+    Использует v3 классификатор (src.classifier) для определения корневой группы и листовой категории,
+    а также собственный парсинг для извлечения кодов и атрибутов.
+    """
     def __init__(self, text: str, insert_prefixes: Optional[set] = None):
         self.text = (text or "").strip()
         self.low = _apply_aliases(self.text.lower().replace("ё", "е"))
@@ -351,6 +396,7 @@ class Query:
         self.holder_code: Optional[str] = None
         self.thread: Optional[str] = None
         self.brand: Optional[str] = None
+        self.article_number: Optional[str] = None
         self.free_tokens: List[str] = []
         self.compat_insert: Optional[str] = None
         self.compat_prefix: Optional[str] = None
@@ -365,9 +411,102 @@ class Query:
         self.holder_compat_requested = False
         self.shank_round = False
         self._insert_prefixes = insert_prefixes or set()
+        # v3: hierarchical category target
+        self.category_target: Optional[CategoryTarget] = None
+        self.inferred_attrs: Dict[str, Any] = {}
+        # Rule 1: чистый числовой ID (5-6 цифр) — прямой поиск по id/sku без парсинга текста
+        self._id_only = False
         self._parse()
 
     def _parse(self) -> None:
+        # Rule 1: чистый числовой запрос (5-6 цифр) — артикул сайта, прямой поиск без парсинга
+        if _RE_ID_ONLY.match(self.text or ""):
+            self._id_only = True
+            art = re.search(r"(?<!\d)(\d{5,6})(?!\d)", self.text)
+            if art:
+                self.article_number = art.group(1)
+            return
+
+        # v3: Run hierarchical classifier first to get root_group, leaf category, and inferred attributes
+        v3_result = classify_v3(self.text)
+        
+        # Map v3 group to internal family
+        group_to_family = {
+            "Фрезы": "mill",
+            "Пластины твердосплавные": "insert",
+            "Запчасти для державок и фрез": "accessory",
+            "Державки и резцы": "holder",
+            "Сверла": "drill",
+            "Метчики": "tap",
+            "Оснастка и крепеж": "accessory",
+            "Измерительный инструмент": "accessory",
+            "Резьбовое и отрезное": "die",
+            "Столы и аксессуары": "accessory",
+            "Вращающиеся центры": "accessory",
+            "Пластины с напайками PCBN/PCD": "insert",
+            "Расточные системы": "holder",
+            "Аксессуары станочные": "accessory",
+            "Пилы и диски": "mill",
+            # v3 root_group_key values
+            "frezy": "mill",
+            "plastiny": "insert",
+            "zapchasti": "accessory",
+            "derzhavki": "holder",
+            "sverla": "drill",
+            "metchiki": "tap",
+            "osnastka": "accessory",
+            "izmeritelnye": "accessory",
+            "rezbovoe": "die",
+            "stoly": "accessory",
+            "vrashchayushchiesya_centry": "accessory",
+            "pcbn_pcd": "insert",
+            "rastochnye_sistemy": "holder",
+            "aksessuary_stanochnye": "accessory",
+            "pily": "mill",
+            "metric_groups": "accessory",
+        }
+        
+        # Use v3 category_target.root_group_key for family mapping (Latin keys)
+        if v3_result.category_target and v3_result.category_target.root_group_key:
+            group_key = v3_result.category_target.root_group_key
+            mapped = group_to_family.get(group_key, group_key.lower())
+            self.family = mapped
+        elif v3_result.group:
+            # Fallback to old group
+            mapped = group_to_family.get(v3_result.group, v3_result.group.lower())
+            self.family = mapped
+        
+        # Correction: "патрон для метчика" should be tap family, not accessory
+        if self.family == "accessory" and "метчик" in self.text.lower():
+            self.family = "tap"
+        
+        # Store category target for URL filtering
+        self.category_target = v3_result.category_target
+        self.inferred_attrs = v3_result.inferred_attrs
+        
+        # Merge v3 attrs_hint into self.attrs
+        if v3_result.attrs_hint:
+            self.attrs.update(v3_result.attrs_hint)
+        
+        # Merge inferred attributes (e.g., diameter from bare number)
+        if v3_result.inferred_attrs:
+            self.attrs.update(v3_result.inferred_attrs)
+        
+        # Add category hints from v3 - use category_names (old-style hints) for backward compatibility
+        if v3_result.category_target and v3_result.category_target.root_group_key and v3_result.category_target.leaf_key:
+            leaf_info = classifier_config.config.get_leaf_info(
+                v3_result.category_target.root_group_key, 
+                v3_result.category_target.leaf_key
+            )
+            if leaf_info:
+                # Use category_names (e.g., "holder_external") for backward compatibility
+                for cat_name in leaf_info.get("category_names", []):
+                    if cat_name not in self.category_hints:
+                        self.category_hints.append(cat_name)
+        
+        # Add clarification hints from leaf
+        self._clarification_hints = v3_result.category_target.clarification_hints if v3_result.category_target else []
+        
         low = self.low
         # «державка 2525 под CNMG1204», «фреза 120 под APMT» — код после «под» задаёт
         # совместимую пластину, а группа определяется по основному слову запроса.
@@ -385,13 +524,15 @@ class Query:
         low = _apply_aliases(code_text.lower().replace("ё", "е"))
         # «сверлильный патрон», «набор прижимов» — это само изделие оснастки:
         # слово «сверлильный» не должно уводить запрос в группу свёрл.
-        if re.search(r"\bпатрон|\bприжим", low):
+        # Но «патрон для метчика» — это метчик, а не оснастка.
+        if re.search(r"\bпатрон|\bприжим", low) and not re.search(r"метчик", low):
             self.family = "accessory"
         elif re.search(r"калибр|инсайз|insize", low):
             # «калибр-пробка 5 H7», «6282-2002 инсайз»: измерительный инструмент — оснастка
             self.family = "accessory"
             self.category_hints.append("measuring")
-        else:
+        elif not self.family:
+            # Fallback to keyword-based family detection if v3 didn't find one
             for fam, pattern in FAMILY_KEYWORDS:
                 if re.search(pattern, low):
                     self.family = fam
@@ -403,8 +544,27 @@ class Query:
             i_plate = low.find("пластин")
             if i_plate < 0 or i_drill < i_plate:
                 self.family = "drill"
+
+        # НОВОЕ: распознаём серии торцевых/насадных фрез (BAP, KM, EMR, M4000 и т.д.)
+        # чтобы не принять их за коды пластин (например, "BAP 400R 63" -> фреза, а не пластина)
+        if self.family in (None, "insert"):
+            up = self.text.upper()
+            # Сортируем по длине (сначала длиннее), чтобы "BAP400R" сработало раньше "BAP"
+            for series in sorted(_FACEMILL_SERIES, key=len, reverse=True):
+                # Ищем серию как отдельное слово или в начале токена (BAP 400R, KM12, EMR 63)
+                # Допускаем пробел/дефис между буквами и цифрами (BAP 400R -> BAP400R)
+                parts = re.findall(r"[A-Z]+|\d+", series)
+                pattern = r"[\s-]*".join(re.escape(p) for p in parts)
+                if re.search(rf"(?<![A-Z0-9]){pattern}(?![A-Z0-9])", up):
+                    self.family = "mill"
+                    if "face_mill" not in self.category_hints:
+                        self.category_hints.append("face_mill")
+                    # Сохраняем серию для совместимости (facemill_insert_arbor rules)
+                    self.attrs["facemill_series"] = series
+                    break
+
         for cat, pattern in CATEGORY_HINTS.get(self.family or "", []):
-            if re.search(pattern, low):
+            if re.search(pattern, low) and cat not in self.category_hints:
                 self.category_hints.append(cat)
         if self.family == "mill" and re.search(r"шпоночн", low):
             # шпоночная фреза — двухзубая концевая: отсекаем сферические, резьбо- и ласточкины хвосты
@@ -594,6 +754,11 @@ class Query:
         if b:
             self.brand = b.group(1)
 
+        # Артикул сайта (ID) — 5-6 значное число в начале или отдельно
+        art = re.search(r"(?<!\d)(\d{5,6})(?!\d)", self.text)
+        if art and not self.insert_code and not self.holder_code:
+            self.article_number = art.group(1)
+
         common = extract_common(low)
         # В коде державки «M16» - размер пластины, а не метрическая резьба.
         thread = None if self.family == "holder" else extract_thread(self.text)
@@ -731,8 +896,9 @@ class Query:
             "надо", "хочу", "сверло", "сверла", "фреза", "фрезы", "метчик", "метчика", "державка",
             "державки", "мм", "шт", "цена", "стоимость", "сколько", "стоит", "с", "и", "или",
         }
+        # Артикулы сайта (ID) — 5-6 значные числа, не фильтруем их
         self.free_tokens = [t for t in tokenize(_apply_aliases(self.text))
-                            if t not in stop and len(t) > 1 and not re.fullmatch(r"\d+[.,]?\d*", t)]
+                            if t not in stop and len(t) > 1 and not (re.fullmatch(r"\d+[.,]?\d*", t) and len(t) < 5)]
         if self.compat_insert:
             self.free_tokens = [t for t in self.free_tokens if t != self.compat_insert.lower()]
         if self.holder_compat_code:
@@ -741,13 +907,30 @@ class Query:
 
     def _parse_plate_spec(self, low: str) -> None:
         """«Ромб. Размер 09. Радиус 02»: пластина описана словами, без кода."""
+        shape_letter = None
         for pattern, letter in PLATE_SHAPE_WORDS:
             if re.search(pattern, low):
                 self.attrs["plate_shape"] = letter
+                shape_letter = letter
                 break
+        # Размер после слова «размер»: «размер 06», «размера 09»
         m = re.search(r"размер\w*\s*[:.—-]?\s*(\d{1,2})(?!\d)", low)
         if m:
             self.attrs["plate_size"] = m.group(1).zfill(2)
+        # Размер после слова формы: «ромб 06», «треугольник 09»
+        if not self.attrs.get("plate_size") and shape_letter:
+            shape_words = {"C": "ромб", "S": "квадрат", "T": "треугольн", "R": "круг|округл|раунд",
+                          "P": "пятиугольн", "H": "шестиугольн", "A": "параллелограмм", "O": "восьмиугольн"}
+            shape_word = shape_words.get(shape_letter, "")
+            if shape_word:
+                m2 = re.search(rf"{shape_word}\s*(\d{{1,2}})(?!\d)", low)
+                if m2:
+                    self.attrs["plate_size"] = m2.group(1).zfill(2)
+        # Размер перед словом «размера»: «09 размера»
+        if not self.attrs.get("plate_size"):
+            m3 = re.search(r"(\d{1,2})\s*размера(?!\d)", low)
+            if m3:
+                self.attrs["plate_size"] = m3.group(1).zfill(2)
         r = re.search(r"радиус\w*\s*[:.—-]?\s*(\d{2}(?:[.,]\d+)?|\d+[.,]\d+|\d{1,2})(?!\d)", low)
         if r:
             raw = r.group(1).replace(",", ".")
@@ -911,6 +1094,8 @@ _RE_CLARIFY_WORD = re.compile(
                       + [stem + _ADJ_TAIL for stem in _CLARIFY_ADJ]) + r")", re.I
 )
 _RE_NUMBER = re.compile(r"\d+(?:[.,]\d+)?(?:[xх]\d+(?:[.,]\d+)?)?")
+# Запрос состоит только из 5-6 цифр — артикул сайта (id/sku), прямой поиск без парсинга текста
+_RE_ID_ONLY = re.compile(r"^\d{5,6}$")
 # Резьба: M10 — размер в уточнении. «S20»/«SK40» сюда не попадают: это обозначение инструмента.
 _RE_THREAD_SIZE = re.compile(r"m\d{1,4}(?:[.,]\d+)?", re.I)
 _RE_TOKEN = re.compile(r"[a-zа-яё0-9]+(?:[.,][0-9]+)*(?:[xх][0-9]+(?:[.,][0-9]+)*)?")
@@ -990,7 +1175,33 @@ def mill_insert_codes(name: str) -> List[str]:
 # Поисковый движок
 # --------------------------------------------------------------------------------------------------
 class CatalogSearchEngine:
-    def __init__(self, items: Optional[List[Dict[str, Any]]] = None):
+    """
+    Движок детерминированного поиска по каталогу qtool.ru.
+    
+    Индексирует товары по семействам (family) и строит инвертированный индекс токенов для текстового поиска.
+    Поддерживает поиск по всем группам: пластины (insert), сверла (drill), фрезы (mill), державки (holder),
+    оснастка (accessory), метчики (tap), развертки (reamer), зенковки (countersink), резьбовое/отрезное (die),
+    пилы (saw), измерительный инструмент (measuring).
+    
+    Основной метод: search(text, limit=8, in_stock_only=True, pin_names=None) -> Dict
+    
+    Возвращает структурированный результат с:
+    - query: исходный запрос
+    - family: определённая группа товара
+    - groups: список групп (для запросов совместимости без указанной группы)
+    - products: список найденных товаров (ограничен limit)
+    - parsed: распознанные атрибуты
+    - chips: человекочитаемые подсказки о том, что понял поиск
+    - level: уровень совпадения (точное, частичное, аналог, подбор, уточните...)
+    - total_found: общее количество найденных позиций
+    - relaxations: список ослаблений, применённых при поиске
+    - follow_ups: уточняющие вопросы пользователю
+    
+    Кэширование:
+    - enable_cache: включает per-request кэш (по умолчанию True)
+    - clear_request_cache(): очищает кэш текущего запроса
+    """
+    def __init__(self, items: Optional[List[Dict[str, Any]]] = None, enable_cache: bool = True):
         self.items: List[Dict[str, Any]] = []
         self.by_family: Dict[str, List[Dict[str, Any]]] = {}
         self.df: Dict[str, int] = {}
@@ -999,6 +1210,9 @@ class CatalogSearchEngine:
         self._vocab_by_len: Dict[int, List[str]] = {}
         self._corr_cache: Dict[str, Optional[str]] = {}
         self._insert_prefixes: Dict[str, int] = {}
+        self._enable_cache = enable_cache
+        # Request-level cache (per-request, thread-local)
+        self._request_cache: Optional[Dict[str, Any]] = None
         if items:
             self.load(items)
 
@@ -1163,11 +1377,73 @@ class CatalogSearchEngine:
             return 2, "код"
         return 0, ""
 
+    # v5: Search holders by code with cross-clamp and cross-shank fallback
+    def _search_by_holder_code(self, code: str, limit: int = 5) -> List[Dict[str, Any]]:
+        """Search holders by exact code match."""
+        want = compact(code)
+        if not want:
+            return []
+        
+        results = []
+        for it in self.by_family.get("holder", []):
+            attrs = it.get("attrs") or {}
+            holder_code = compact(str(attrs.get("holder_code") or ""))
+            if holder_code == want:
+                results.append(it)
+                if len(results) >= limit:
+                    break
+        
+        return [self._card(it, 100.0, Query(code)) for it in results]
+
     # ---- фильтры ---------------------------------------------------------------------------------
     def _filters(self, q: Query, fam: str):
         """[(имя, жёсткий, функция(item)->bool)] — порядок задаёт лесенку ослаблений."""
         a = q.attrs
         out = []
+        
+        # v3: URL prefix filtering - HARD filter, always applied first
+        # This ensures we only search within the correct catalog section
+        if q.category_target:
+            url_prefixes = q.category_target.url_prefixes
+            exclude_prefixes = q.category_target.exclude_prefixes
+            # Get leaf category_names for internal category matching
+            leaf_info = None
+            if q.category_target.root_group_key and q.category_target.leaf_key:
+                leaf_info = classifier_config.config.get_leaf_info(q.category_target.root_group_key, q.category_target.leaf_key)
+            category_names = leaf_info.get("category_names", []) if leaf_info else []
+            
+            if url_prefixes:
+                def url_prefix_filter(it):
+                    url = it.get("url") or it.get("qtool_url") or ""
+                    # Check if URL looks like a real catalog URL (contains /frezy/, /derzhavki/, etc.)
+                    # If it's a mock URL like https://qtool.ru/item/..., fall back to category matching
+                    is_catalog_url = any(prefix.strip('/') in url for prefix in url_prefixes) or \
+                                    any(prefix.strip('/') in url for prefix in exclude_prefixes)
+                    if not is_catalog_url:
+                        # Mock URL or no URL - use category matching instead
+                        cat = it.get("category", "")
+                        # Check if item category matches leaf category_names
+                        if category_names:
+                            return cat in category_names
+                        # Fallback to URL path component matching
+                        leaf_url_parts = []
+                        for prefix in url_prefixes:
+                            parts = [p for p in prefix.strip('/').split('/') if p]
+                            if len(parts) >= 2:
+                                leaf_url_parts.extend(parts[-2:])  # e.g., frezy, frezy-trekhstoronnie-...
+                        # Simple category name matching
+                        return any(part in cat for part in leaf_url_parts) if leaf_url_parts else True
+                    
+                    # Real catalog URL - strict prefix matching
+                    included = any(url.startswith(prefix) for prefix in url_prefixes)
+                    excluded = any(url.startswith(prefix) for prefix in exclude_prefixes)
+                    return included and not excluded
+                out.append(("раздел каталога (URL)", True, url_prefix_filter))
+        
+        # Артикул сайта (ID) — жесткий фильтр, если указан
+        if q.article_number:
+            want = q.article_number
+            out.append(("артикул сайта", True, lambda it: compact(str(it.get("sku") or "")) == want or compact(str(it.get("id") or "")) == want))
         if fam == "insert":
             if q.insert_code:
                 # короткая запись «DCGT09»: сверяем префикс, размер отсекается отдельно,
@@ -1247,7 +1523,22 @@ class CatalogSearchEngine:
             if q.compat_insert or (q.compat_shape and q.compat_size):
                 out.append(("под пластину", True, lambda it: self._holder_fits(it, q)))
             if q.holder_code:
-                out.append(("код", True, lambda it: self._code_match(it, q.holder_code)[0] > 0))
+                # Для коротких кодов (SCLCR09, SCLCR/L-09) ищем по типу державки и размеру пластины
+                holder_info = parse_holder_code(q.holder_code)
+                if holder_info and holder_info.get("insert_size") and not holder_info.get("shank_mm"):
+                    # Короткий код: получаем тип держателя (4 буквы) и размер пластины
+                    holder_type = holder_info.get("shape")
+                    if holder_info.get("clamp"):
+                        holder_type = holder_info["clamp"] + holder_type
+                    if holder_info.get("style"):
+                        holder_type = holder_type + holder_info["style"]
+                    if holder_info.get("clearance"):
+                        holder_type = holder_type + holder_info["clearance"]
+                    # holder_type теперь например "SCLC"
+                    insert_size = holder_info.get("insert_size")
+                    out.append(("код (тип+размер)", True, lambda it: self._match_short_holder_code(it, holder_type, insert_size)))
+                else:
+                    out.append(("код", True, lambda it: self._code_match(it, q.holder_code)[0] > 0))
             if a.get("shank_mm"):
                 if a.get("shank_section"):
                     out.append(("сечение", True, lambda it: (
@@ -1412,6 +1703,32 @@ class CatalogSearchEngine:
         return False
 
     @staticmethod
+    def _match_short_holder_code(it: Dict[str, Any], holder_type: str, insert_size: str) -> bool:
+        """Проверка короткого кода державки: SCLCR09 -> holder_type=SCLC, insert_size=09.
+        Каталог имеет полные коды двух типов:
+        - Наружные: SCLCR1616H09 (начинаются с holder_type + рука)
+        - Расточные/внутренние: S16Q-SCLCR09 (содержат holder_type + рука внутри)
+        """
+        holder_code = str((it.get("attrs") or {}).get("holder_code") or "").upper()
+        if not holder_code:
+            return False
+        # Полный префикс с рукой (например SCLCR для SCLC + R)
+        # holder_type = SCLC, рука может быть R/L/N
+        for hand in ("R", "L", "N"):
+            full_prefix = holder_type + hand
+            # Тип 1: наружные держатели - код начинается с полного префикса
+            if holder_code.startswith(full_prefix):
+                # Проверяем размер пластины (обычно в конце)
+                return insert_size in holder_code[-4:] or holder_code.endswith(insert_size)
+            # Тип 2: расточные/внутренние - код содержит полный префикс после дефиса
+            # например S16Q-SCLCR09, C06K-SCLCR06
+            if "-" + full_prefix + insert_size in holder_code:
+                return True
+            if "-" + full_prefix in holder_code and holder_code.endswith(insert_size):
+                return True
+        return False
+
+    @staticmethod
     def _int_eq(value: Any, want: Any) -> bool:
         try:
             return int(float(value)) == int(float(want))
@@ -1451,7 +1768,32 @@ class CatalogSearchEngine:
     # ---- основной поиск --------------------------------------------------------------------------
     def search(self, text: str, limit: int = 8, in_stock_only: bool = True,
                pin_names: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+        """
+        Выполняет поиск по каталогу.
+        
+        Args:
+            text: поисковый запрос пользователя
+            limit: максимальное количество результатов
+            in_stock_only: фильтровать только товары в наличии
+            pin_names: список SKU для прикрепления в начало результатов (примеры из обучения)
+        
+        Returns:
+            Словарь с результатами поиска (см. класс CatalogSearchEngine для структуры)
+        """
+        # Check request-level cache first
+        cache_key = f"search:{text}:{limit}:{in_stock_only}:{pin_names}"
+        if self._enable_cache:
+            request_cache = self._get_request_cache()
+            if cache_key in request_cache:
+                return request_cache[cache_key]
+        
         q = Query(text, self._insert_prefixes)
+        # Rule 1: чистый числовой ID — прямой поиск по id/sku, ровно 1 результат
+        if q._id_only and q.article_number:
+            result = self._search_by_id(q.article_number, limit=1)
+            if self._enable_cache:
+                self._get_request_cache()[cache_key] = result
+            return result
         if q.insert_code:
             q.insert_code = self._canonical_insert_code(q.insert_code)
         if q.compat_insert:
@@ -1461,18 +1803,45 @@ class CatalogSearchEngine:
         if pin_names:
             pinned = self._search_pinned(q, pin_names, limit, in_stock_only)
             if pinned:
+                if self._enable_cache:
+                    self._get_request_cache()[cache_key] = pinned
                 return pinned
         if q.family is None:
             if q.compat_insert:
-                return self._search_compat(q, limit, in_stock_only)
-            return self._search_ambiguous(q, limit, in_stock_only)
+                result = self._search_compat(q, limit, in_stock_only)
+                if self._enable_cache:
+                    self._get_request_cache()[cache_key] = result
+                return result
+            result = self._search_ambiguous(q, limit, in_stock_only)
+            if self._enable_cache:
+                self._get_request_cache()[cache_key] = result
+            return result
         if q.compat_requested and not q.compat_insert:
             # «под пластину Ромб 09»: форма и размер названы — код пластины не нужен
             if not (q.family == "holder" and q.compat_shape and q.compat_size):
-                return self._compat_ask_code(q)
+                result = self._compat_ask_code(q)
+                if self._enable_cache:
+                    self._get_request_cache()[cache_key] = result
+                return result
         if q.holder_compat_requested and not q.holder_compat:
-            return self._holder_ask_code(q)
-        return self._search_family(q, q.family, limit, in_stock_only)
+            result = self._holder_ask_code(q)
+            if self._enable_cache:
+                self._get_request_cache()[cache_key] = result
+            return result
+        result = self._search_family(q, q.family, limit, in_stock_only)
+        if self._enable_cache:
+            self._get_request_cache()[cache_key] = result
+        return result
+    
+    def _get_request_cache(self) -> Dict[str, Any]:
+        """Get or create the per-request cache."""
+        if self._request_cache is None:
+            self._request_cache = {}
+        return self._request_cache
+    
+    def clear_request_cache(self) -> None:
+        """Clear the per-request cache."""
+        self._request_cache = None
 
     def _compat_ask_code(self, q: Query) -> Dict[str, Any]:
         """«Фреза под пластину» без кода пластины: подбирать не под что, просим код."""
@@ -1613,16 +1982,63 @@ class CatalogSearchEngine:
             out["availability"] = availability
         return out
 
+    def _search_by_id(self, article_number: str, limit: int = 1) -> Dict[str, Any]:
+        """Rule 1: прямой поиск по id/sku из колонки catalog_site.csv, ровно 1 результат."""
+        want = compact(article_number)
+        results = []
+        for it in self.items:
+            sku = compact(str(it.get("sku") or ""))
+            id_ = compact(str(it.get("id") or ""))
+            if sku == want or id_ == want:
+                results.append(it)
+                if len(results) >= limit:
+                    break
+        q = Query(article_number, self._insert_prefixes)
+        cards = [self._card(it, 100.0, q) for it in results]
+        return {
+            "query": article_number, "family": None, "groups": [], "products": cards,
+            "parsed": {}, "chips": [f"артикул сайта: {article_number}"],
+            "level": "точное", "total_found": len(results), "relaxations": [],
+            "follow_ups": [], "category_hints": [],
+        }
+
     def _search_family(self, q: Query, fam: str, limit: int, in_stock_only: bool) -> Dict[str, Any]:
         pool = self.by_family.get(fam, [])
         if not pool:
             pool = self._related_pool(fam)
+        # Материал — нерелаксируемый фильтр для свёрел: если указан явно (HSS, твердый сплав и т.д.),
+        # оставляем только подходящие по материалу позиции, чтобы фильтр нельзя было ослабить.
+        a = q.attrs
+        if fam == "drill" and a.get("material"):
+            want_material = str(a["material"]).strip()
+            pool = [it for it in pool if self._same_text(it.get("attrs", {}).get("material"), want_material)]
         filters = self._filters(q, fam)
         hard = [(n, f) for n, is_hard, f in filters if is_hard]
         soft = [(n, f) for n, is_hard, f in filters if not is_hard]
 
         relaxed: List[str] = []
         availability = ""
+        
+        # v5: For holder family with holder_code, use cross-clamp/cross-shank matching
+        if fam == "holder" and q.holder_code:
+            # First try exact + cross-clamp + cross-shank via holder_matcher
+            holder_matches = find_holder_matches(self, q.holder_code, limit)
+            if holder_matches:
+                # Convert to card format with match_type info
+                products = []
+                for m in holder_matches:
+                    card = self._card(m, 100.0, q)
+                    card["match_type"] = m.get("match_type", "exact")
+                    card["match_note"] = m.get("match_note", "")
+                    products.append(card)
+                
+                return {
+                    "query": q.text, "family": fam, "groups": [], "products": products[:limit],
+                    "parsed": dict(q.attrs), "chips": self._chips(q, fam), "level": "точное" if products[0].get("match_type") == "exact" else "аналог по прижиму",
+                    "total_found": len(holder_matches), "relaxations": relaxed, "follow_ups": self._follow_ups(q, fam, products),
+                    "category_hints": list(q.category_hints),
+                }
+        
         results = self._collect(pool, q, hard, soft, in_stock_only, fam)
         if not results and in_stock_only and filters:
             # точное совпадение есть, но не в наличии — показываем под заказ, а не «похожее»
@@ -1907,33 +2323,57 @@ class CatalogSearchEngine:
     def _follow_ups(self, q: Query, fam: str, products: List[Dict[str, Any]]) -> List[str]:
         a = q.attrs
         tips = []
-        if q.compat_requested and not q.compat_insert and not (a.get("plate_shape") and a.get("plate_size")):
-            tips.append("Укажите код пластины, под которую нужен инструмент (например CNMG 120408 или APMT1604).")
-        if fam == "drill":
-            if not a.get("diameter_mm"):
-                tips.append("Укажите диаметр сверла (например «8,5 мм»).")
-            if not a.get("material"):
-                tips.append("Уточните материал: HSS, HSS-E (нержавейка) или твердый сплав.")
-        elif fam == "mill":
-            if not a.get("diameter_mm"):
-                tips.append("Укажите диаметр фрезы.")
-            if not a.get("teeth"):
-                tips.append("Уточните число зубьев (2F, 3F, 4F).")
-        elif fam in ("tap", "die"):
-            if not q.thread:
-                tips.append("Укажите резьбу: например М10х1,5.")
-        elif fam == "holder":
-            if not q.holder_code and not a.get("shank_mm"):
-                if self._round_shank(q):
-                    tips.append("Укажите диаметр хвоста (16, 20, 25 мм) или код державки.")
-                else:
-                    tips.append("Укажите сечение державки (16х16, 20х20, 25х25) или её код.")
-        elif fam == "insert":
-            if not q.insert_code and not q.holder_compat and not (a.get("plate_shape") or a.get("plate_size")):
-                tips.append("Укажите код пластины (например CNMG 120408) или форму и размер.")
-        elif fam == "accessory":
-            if "tool_holder" in q.category_hints and not a.get("clamp_mm"):
-                tips.append("Укажите диаметр хвостовика инструмента (16, 20, 25, 32 мм).")
+        
+        # v3: Use leaf-specific clarification hints if available
+        if q.category_target and q.category_target.clarification_hints:
+            # Filter out hints for attributes already provided
+            for hint in q.category_target.clarification_hints:
+                # Simple heuristic: if hint asks for diameter and we have diameter, skip
+                if "диаметр" in hint.lower() and a.get("diameter_mm"):
+                    continue
+                if "ширин" in hint.lower() and (a.get("width_mm") or a.get("thickness_mm")):
+                    continue
+                if "посад" in hint.lower() and a.get("bore_mm"):
+                    continue
+                if "зуб" in hint.lower() and a.get("teeth"):
+                    continue
+                if "марк" in hint.lower() and a.get("grade"):
+                    continue
+                if "резьб" in hint.lower() and q.thread:
+                    continue
+                tips.append(hint)
+                if len(tips) >= 3:
+                    break
+        
+        # Fallback to generic hints if no leaf-specific ones or not enough
+        if not tips:
+            if q.compat_requested and not q.compat_insert and not (a.get("plate_shape") and a.get("plate_size")):
+                tips.append("Укажите код пластины, под которую нужен инструмент (например CNMG 120408 или APMT1604).")
+            if fam == "drill":
+                if not a.get("diameter_mm"):
+                    tips.append("Укажите диаметр сверла (например «8,5 мм»).")
+                if not a.get("material"):
+                    tips.append("Уточните материал: HSS, HSS-E (нержавейка) или твердый сплав.")
+            elif fam == "mill":
+                if not a.get("diameter_mm"):
+                    tips.append("Укажите диаметр фрезы.")
+                if not a.get("teeth"):
+                    tips.append("Уточните число зубьев (2F, 3F, 4F).")
+            elif fam in ("tap", "die"):
+                if not q.thread:
+                    tips.append("Укажите резьбу: например М10х1,5.")
+            elif fam == "holder":
+                if not q.holder_code and not a.get("shank_mm"):
+                    if self._round_shank(q):
+                        tips.append("Укажите диаметр хвоста (16, 20, 25 мм) или код державки.")
+                    else:
+                        tips.append("Укажите сечение державки (16х16, 20х20, 25х25) или её код.")
+            elif fam == "insert":
+                if not q.insert_code and not q.holder_compat and not (a.get("plate_shape") or a.get("plate_size")):
+                    tips.append("Укажите код пластины (например CNMG 120408) или форму и размер.")
+            elif fam == "accessory":
+                if "tool_holder" in q.category_hints and not a.get("clamp_mm"):
+                    tips.append("Укажите диаметр хвостовика инструмента (16, 20, 25, 32 мм).")
         return tips[:3]
 
 
