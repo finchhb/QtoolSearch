@@ -376,6 +376,49 @@ div[data-testid="metric-container"] [data-testid="stMetricValue"] {
     gap: 12px;
     flex-wrap: wrap;
 }
+.src-btn {
+    display: inline-block;
+}
+.src-btn button {
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.src-btn button:active {
+    transform: scale(0.96);
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+.src-btn.active button {
+    border: 2px solid #15803d !important;
+    background: #ecfdf5 !important;
+    color: #065f46 !important;
+}
+.src-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 10px;
+    background: #15803d;
+    color: #FFFFFF;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+}
+.src-dates {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 6px;
+}
+.src-date {
+    font-weight: 700;
+}
+.src-date.qtool {
+    color: #FF5A00;
+}
+.src-date.rinscom {
+    color: #15803d;
+}
+.src-date.none {
+    color: #94a3b8;
+}
 
 .training-section {
     background: #FFFFFF;
@@ -510,6 +553,8 @@ def switch_source(source: str):
     data = api_post_json("/api/source/switch", {"source": source})
     if data and data.get("ok"):
         st.session_state.active_source = source
+        if data.get("stats"):
+            st.session_state.source_status = data["stats"]
         st.success(f"✅ Источник переключён: {data.get('message', source)}")
         st.rerun()
     elif data:
@@ -518,7 +563,8 @@ def switch_source(source: str):
 
 def sync_prices(source: str = "all"):
     """Sync price lists from backend."""
-    data = api_post_json("/api/sync", {"source": source})
+    with st.spinner("Обновление прайсов..."):
+        data = api_post_json("/api/sync", {"source": source})
     if data and data.get("ok"):
         st.success(f"✅ {data.get('message', 'Прайсы обновлены')}")
         fetch_source_status()
@@ -985,28 +1031,54 @@ st.markdown('<div class="source-selector">', unsafe_allow_html=True)
 
 col_src1, col_src2, col_src3, col_src4, col_src5 = st.columns([1, 1, 1, 1, 2])
 with col_src1:
-    if st.button("🏪 Qtool.ru", key="src_qtool", use_container_width=True,
-                 type="primary" if st.session_state.active_source == "qtool" else "secondary"):
+    _active = st.session_state.active_source == "qtool"
+    _cls = "src-btn active" if _active else "src-btn"
+    st.markdown(f'<div class="{_cls}">', unsafe_allow_html=True)
+    if st.button("🏪 Qtool.ru" + ("  · АКТИВНО" if _active else ""), key="src_qtool", use_container_width=True,
+                 type="primary" if _active else "secondary"):
         switch_source("qtool")
+    if _active:
+        st.markdown('<span class="src-badge">АКТИВНО</span>', unsafe_allow_html=True)
+    st.markdown('</div>', unsafe_allow_html=True)
 with col_src2:
-    if st.button("🏭 Rinscom.com", key="src_rinscom", use_container_width=True,
-                 type="primary" if st.session_state.active_source == "rinscom" else "secondary"):
+    _active = st.session_state.active_source == "rinscom"
+    _cls = "src-btn active" if _active else "src-btn"
+    st.markdown(f'<div class="{_cls}">', unsafe_allow_html=True)
+    if st.button("🏭 Rinscom.com" + ("  · АКТИВНО" if _active else ""), key="src_rinscom", use_container_width=True,
+                 type="primary" if _active else "secondary"):
         switch_source("rinscom")
+    if _active:
+        st.markdown('<span class="src-badge">АКТИВНО</span>', unsafe_allow_html=True)
+    st.markdown('</div>', unsafe_allow_html=True)
 with col_src3:
-    if st.button("🔀 Оба источника", key="src_both", use_container_width=True,
-                 type="primary" if st.session_state.active_source == "both" else "secondary"):
+    _active = st.session_state.active_source == "both"
+    _cls = "src-btn active" if _active else "src-btn"
+    st.markdown(f'<div class="{_cls}">', unsafe_allow_html=True)
+    if st.button("🔀 Оба источника" + ("  · АКТИВНО" if _active else ""), key="src_both", use_container_width=True,
+                 type="primary" if _active else "secondary"):
         switch_source("both")
+    if _active:
+        st.markdown('<span class="src-badge">АКТИВНО</span>', unsafe_allow_html=True)
+    st.markdown('</div>', unsafe_allow_html=True)
 with col_src4:
     if st.button("⬇ Синхр. прайсов", key="src_sync", use_container_width=True):
         sync_prices("all")
 with col_src5:
     if st.session_state.source_status:
         src = st.session_state.source_status
+        d_q = src.get("price_date_qtool") or "—"
+        d_r = src.get("price_date_rinscom") or "—"
+        q_cls = "qtool" if src.get("price_date_qtool") else "none"
+        r_cls = "rinscom" if src.get("price_date_rinscom") else "none"
         st.markdown(f"""
         <div class="status-indicator">
             <span class="status-dot"></span>
             <span>Источник: <b>{src.get('source_label', src.get('active_source', '—'))}</b> | 
            позиций: <b>{src.get('total', 0)}</b> | в наличии: <b>{src.get('in_stock', 0)}</b></span>
+        </div>
+        <div class="src-dates">
+            qtool.ru прайс: <span class="src-date {q_cls}">{d_q}</span> |
+            Rinscom.com прайс: <span class="src-date {r_cls}">{d_r}</span>
         </div>
         """, unsafe_allow_html=True)
     else:

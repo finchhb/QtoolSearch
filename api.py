@@ -455,6 +455,9 @@ async def api_source_status():
         "in_stock": st.get("in_stock", 0),
         "in_both_stores": st.get("in_both_stores", 0),
         "by_family": st.get("by_family") or {},
+        "price_date_qtool": st.get("price_date_qtool"),
+        "price_date_rinscom": st.get("price_date_rinscom"),
+        "price_source_date": st.get("price_source_date"),
     }
 
 
