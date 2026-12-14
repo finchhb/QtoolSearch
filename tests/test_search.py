@@ -66,6 +66,29 @@ class HybridSearchTest(unittest.TestCase):
         self.assertEqual(res["query_category"], "turning_holder")
         self.assertTrue(any("25x25" in p["name"].lower() for p in res["products"]))
 
+    def test_relaxation_drops_nonexistent_category(self):
+        """Поиск с категорией, которой нет в каталоге, не должен возвращать 0 результатов —
+        категория должна ослабляться (релаксация), и товары должны ditemukan по остальным фильтрам."""
+        res = self.engine.search(
+            category="несуществующая_категория",
+            text_query="державка 25х25",
+            limit=5,
+        )
+        self.assertGreater(res["total_found"], 0, "Ожидались результаты после релаксации категории")
+        self.assertTrue(res["relaxation_applied"], "Ожидалась релаксация фильтров")
+        self.assertTrue(any("25x25" in p["name"].lower() for p in res["products"]))
+
+    def test_category_relaxation_turning_insert(self):
+        """Запрос с группой классификатора «Фрезы» (не совпадает с категориями каталога)
+        должен находить turning_insert товары через релаксацию категории."""
+        res = self.engine.search(
+            category="Фрезы",
+            text_query="державка 25х25",
+            limit=5,
+        )
+        self.assertGreater(res["total_found"], 0)
+        self.assertTrue(res["relaxation_applied"])
+
 
 if __name__ == "__main__":
     unittest.main()

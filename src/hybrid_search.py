@@ -7,6 +7,7 @@ src/hybrid_search.py - Сверхбыстрый гибридный поиск С
   если пластина есть в выбранном источнике — даётся ссылка на него, а если пластина есть и в Rinscom.com, и в qtool.ru — даются ДВЕ ссылки!
 """
 import csv
+import io
 import math
 import os
 import re
@@ -41,6 +42,36 @@ class HybridSearchEngine:
         self._memory_cache: Dict[str, Tuple[float, List[Dict[str, Any]], List[set], Dict[str, int]]] = {}
         self.reload_catalog(catalog_path)
 
+    @staticmethod
+    def _open_csv_smart(path: str) -> io.StringIO:
+        """Читает CSV-файл с автоопределением кодировки: UTF-8 (с BOM) либо Windows-1251.
+        Прайсы Rinscom приходят в CP1251, qtool — в UTF-8; оба варианта должны читаться корректно.
+        Байты CP1251-кириллицы (0xC0–0xFF) могут случайно образовывать валидные UTF-8-последовательности,
+        поэтому simple try/except недостаточно: сравниваем количество кириллических символов."""
+        with open(path, "rb") as f:
+            raw = f.read()
+
+        def cyrillic_count(text: str) -> int:
+            return sum(1 for ch in text if "\u0400" <= ch <= "\u04FF")
+
+        # Вариант 1: UTF-8 (с учётом BOM)
+        try:
+            utf8_text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            utf8_text = None
+
+        # Вариант 2: Windows-1251
+        cp1251_text = raw.decode("cp1251", errors="replace")
+
+        if utf8_text is not None:
+            utf8_cyr = cyrillic_count(utf8_text)
+            cp1251_cyr = cyrillic_count(cp1251_text)
+            # Если UTF-8 даёт мало кириллицы, а CP1251 — заметно больше, берём CP1251
+            if utf8_cyr < cp1251_cyr * 0.5:
+                return io.StringIO(cp1251_text)
+            return io.StringIO(utf8_text)
+        return io.StringIO(cp1251_text)
+
     def reload_catalog(self, catalog_path: Optional[str] = None, force: bool = False):
         """
         Перезагружает каталог из указанного CSV (или берет из RAM-кэша за 0.001 сек, если файл не менялся).
@@ -63,7 +94,7 @@ class HybridSearchEngine:
             return
 
         new_catalog: List[Dict[str, Any]] = []
-        with open(self.catalog_path, "r", encoding="utf-8-sig") as f:
+        with self._open_csv_smart(self.catalog_path) as f:
             reader = csv.DictReader(f)
             for row in reader:
                 def parse_float_opt(val):
@@ -273,6 +304,7 @@ class HybridSearchEngine:
                 ("corner_radius_mm", "радиус при вершине"),
                 ("clearance_angle", "задний угол пластины"),
                 ("size_code", "размер пластины"),
+                ("category", "категорию товара"),
             ]:
                 if filters.get(drop_key) is not None:
                     filters[drop_key] = None
@@ -313,7 +345,9 @@ class HybridSearchEngine:
 
     @staticmethod
     def _merge_duplicates(matches):
-        """PATCH_SOURCES_V2: при склейке артикула ссылки и признак «в обоих» берём со всех строк."""
+        """PATCH_SOURCES_V2: при склейке артикула ссылки и признак «в обоих» берём со всех строк.
+        Price logic: prefer real Rinscom prices. If only qtool has the item, show dash (—).
+        """
         def key(it):
             return re.sub(r"[^A-Z0-9А-Я]", "", str(it.get("sku") or "").upper()) or str(id(it))
 
@@ -353,12 +387,25 @@ class HybridSearchEngine:
                 for r in rows
             ]
             item["stock"] = sum(int(r.get("stock", 0) or 0) for r in rows)
-            priced = [r for r in rows if (r.get("price") or 0) > 0 and not r.get("_por")]
-            if priced:
-                best = min(priced, key=lambda r: r.get("price", 0.0))
+            
+            # Price logic: prefer Rinscom (real prices). If only qtool -> no price (dash)
+            rinscom_priced = [r for r in rows if r.get("source_site") == "rinscom.com" and (r.get("price") or 0) > 0 and not r.get("_por")]
+            qtool_priced = [r for r in rows if r.get("source_site") == "qtool.ru" and (r.get("price") or 0) > 0 and not r.get("_por")]
+            
+            if rinscom_priced:
+                # Prefer Rinscom price (real prices)
+                best = min(rinscom_priced, key=lambda r: r.get("price", 0.0))
                 item["price"] = best.get("price", 0.0)
                 item["currency"] = best.get("currency", "RUB")
                 item["_por"] = False
+            elif qtool_priced:
+                # Only qtool has price - mark as price on request (dash in UI)
+                item["price"] = 0.0
+                item["_por"] = True
+            else:
+                # No valid prices from either source
+                item["price"] = 0.0
+                item["_por"] = True
             m2 = dict(g["match"])
             m2["item"] = item
             merged.append(m2)
@@ -428,6 +475,11 @@ class HybridSearchEngine:
             return balance(matches[:limit])
         picked = []
         picked_ids = set()
+        # Лучший матч по скору (точное совпадение текста запроса) обязан быть в выдаче:
+        # иначе патч разнообразия по заднему углу отбрасывает его в конец и при limit=5 он не показывается вовсе.
+        if matches:
+            picked.append(matches[0])
+            picked_ids.add(id(matches[0]))
         for ca_key in ("N", "C", "P", "B"):
             if ca_key in by_ca:
                 for cand in by_ca[ca_key][:2]:
@@ -554,9 +606,25 @@ class HybridSearchEngine:
         return " | ".join(links)
 
     def _clean_item_for_output(self, item: Dict[str, Any], active_source: str = "rinscom") -> Dict[str, Any]:
-        """Формирует компактную карточку позиции со ссылками на магазины (1 или 2 ссылки)."""
+        """Формирует компактную карточку позиции со ссылками на магазины (1 или 2 ссылки).
+        Price logic: 
+        - active_source="qtool": qtool prices are fake, show dash (—)
+        - active_source="rinscom": real Rinscom prices
+        - active_source="both": merged, prefer Rinscom prices (handled in _merge_duplicates)
+        """
         ca = item.get("_ca_up") or (item.get("clearance_angle") or "").upper()
         shop_links = self.format_store_links(item, active_source=active_source)
+        
+        # Handle price display based on source
+        price = item.get("price", 0.0)
+        currency = item.get("currency", "RUB")
+        price_on_request = bool(item.get("_por"))
+        
+        # If only qtool source selected, all prices are fake -> show dash
+        if active_source == "qtool" and not price_on_request:
+            price_on_request = True
+            price = 0.0
+        
         out: Dict[str, Any] = {
             "sku": item.get("sku", ""),
             "code_1c": item.get("code_1c", ""),
@@ -565,10 +633,10 @@ class HybridSearchEngine:
             "grade": item.get("grade", ""),
             "iso_group": item.get("iso_group", ""),
             "stock": item.get("stock", 0),
-            "price": item.get("price", 0.0),
-            "currency": item.get("currency", "RUB"),
-            "price_on_request": bool(item.get("_por")),
-            "price_display": rates.price_display(item.get("price", 0.0), item.get("currency", "RUB"), bool(item.get("_por"))),
+            "price": price,
+            "currency": currency,
+            "price_on_request": price_on_request,
+            "price_display": rates.price_display(price, currency, price_on_request),
             "source_site": item.get("source_site", ""),
             "shop_links_markdown": shop_links,
         }

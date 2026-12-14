@@ -21,10 +21,20 @@ import xml.etree.ElementTree as ET
 import zipfile
 from typing import Dict, List, Optional, Tuple
 
-RINSCOM_PRICE_URL = "https://www.rinscom.com/downloads/price_sale.xlsx"
+RINSCOM_PRICE_URLS = [
+    "https://www.rinscom.com/downloads/price_sale.xlsx",
+    "https://www.rinscom.com/downloads/price_sekira_stv.xlsx",
+    "https://www.rinscom.com/deskarprice/",
+    "https://www.rinscom.com/downloads/price_zumo.xlsx",
+]
+
 QTOOL_PRICE_URL = "https://qtool.ru/upload/V/smennie_plastini_ISO_tochenie_03.11.26.xlsx"
 
 RINSCOM_DEFAULT_XLSX = "data/price_sale.xlsx"
+RINSCOM_SEKIRA_XLSX = "data/price_sekira_stv.xlsx"
+RINSCOM_DESKAR_XLSX = "data/deskarprice.xlsx"
+RINSCOM_ZUMO_XLSX = "data/price_zumo.xlsx"
+RINSCOM_XLSX_FILES = [RINSCOM_DEFAULT_XLSX, RINSCOM_SEKIRA_XLSX, RINSCOM_DESKAR_XLSX, RINSCOM_ZUMO_XLSX]
 QTOOL_DEFAULT_XLSX = "data/smennie_plastini_ISO_tochenie_03.11.26.xlsx"
 
 CATALOG_RINSCOM_CSV = "data/catalog_rinscom.csv"
@@ -171,7 +181,24 @@ def download_price_file(dest_path: str, url: str, timeout: int = 30) -> Tuple[bo
         return False, f"Не удалось скачать {url}: {e}"
 
 
-def download_price_sale(dest_path: str = RINSCOM_DEFAULT_XLSX, url: str = RINSCOM_PRICE_URL, timeout: int = 30) -> Tuple[bool, str]:
+def download_rinscom_prices(timeout: int = 30) -> List[Tuple[str, str]]:
+    """
+    Download all Rinscom price files.
+    Returns list of (local_path, url) for successfully downloaded files.
+    """
+    downloaded = []
+    for i, url in enumerate(RINSCOM_PRICE_URLS):
+        dest = RINSCOM_XLSX_FILES[i]
+        ok, msg = download_price_file(dest, url, timeout)
+        if ok:
+            downloaded.append((dest, url))
+            print(f"[OK] Rinscom: {url} -> {dest} ({msg})")
+        else:
+            print(f"[WARN] Rinscom: {url} failed - {msg}")
+    return downloaded
+
+
+def download_price_sale(dest_path: str = RINSCOM_DEFAULT_XLSX, url: str = RINSCOM_PRICE_URLS[0], timeout: int = 30) -> Tuple[bool, str]:
     return download_price_file(dest_path=dest_path, url=url, timeout=timeout)
 
 
@@ -656,17 +683,78 @@ def _parse_qtool_records(records: List[Dict[str, object]], grades_lookup: Dict[s
     return parsed_rows
 
 
+def _detect_price_columns(header: List[str]) -> Optional[Dict[str, int]]:
+    """Определяет расположение колонок по строке заголовка прайса.
+
+    Разные прайсы Rinscom имеют разную раскладку, поэтому фиксированные индексы
+    приводят к сдвигу колонок (в name попадает цена и т.п.):
+      price_sale:       Атикул | Код товара | Наименование | Остаток | Цена
+      price_sekira_stv: Атикул | Наименование | Цена | Наличие
+      deskarprice:      Код | Наименование | Цена | Остаток | Ожидается
+      price_zumo:       Атикул | Код товара | Наименование | Цена | Наличие
+    Возвращает None, если строка не похожа на заголовок таблицы товаров.
+    """
+    cols: Dict[str, int] = {}
+    for i, cell in enumerate(header):
+        c = str(cell or "").strip().lower()
+        if not c:
+            continue
+        if ("артикул" in c or c == "код") and "sku" not in cols:
+            cols["sku"] = i
+        elif "код товара" in c:
+            cols["code_1c"] = i
+        elif "наименование" in c and "name" not in cols:
+            cols["name"] = i
+        elif ("остаток" in c or "наличие" in c) and "stock" not in cols:
+            cols["stock"] = i
+        elif "цена" in c and "price" not in cols:
+            cols["price"] = i
+    if "sku" not in cols or "name" not in cols:
+        return None
+    return cols
+
+
+def _cell(vals: List[str], idx: Optional[int]) -> str:
+    if idx is None or idx >= len(vals):
+        return ""
+    return str(vals[idx] or "").strip()
+
+
 def load_price_rows(path: str) -> List[Dict]:
-    raw_rows = _read_xlsx_rows_pure_python(path, skiprows=6, max_cols=6)
+    raw_rows = _read_xlsx_rows_pure_python(path, skiprows=0, max_cols=8)
+
+    # Раскладку колонок берём из строки заголовка конкретного файла
+    header_idx = None
+    col_map: Optional[Dict[str, int]] = None
+    for i, vals in enumerate(raw_rows):
+        detected = _detect_price_columns(vals)
+        if detected is not None:
+            header_idx, col_map = i, detected
+            break
+
+    if header_idx is None:
+        # Заголовок не найден — прежняя раскладка по умолчанию
+        data_rows = raw_rows[6:]
+        col_map = {"sku": 0, "code_1c": 1, "name": 2, "stock": 3, "price": 4}
+    else:
+        data_rows = raw_rows[header_idx + 1:]
+
+    i_sku = col_map.get("sku", 0)
+    i_code = col_map.get("code_1c")
+    i_name = col_map.get("name", 2)
+    i_stock = col_map.get("stock")
+    i_price = col_map.get("price")
+
     rows = []
     current_cat = None
 
-    for vals in raw_rows:
-        sku, code_1c, name, stock_s, price_s = vals[0], vals[1], vals[2], vals[3], vals[4]
+    for vals in data_rows:
+        sku, code_1c, name = _cell(vals, i_sku), _cell(vals, i_code), _cell(vals, i_name)
+        stock_s, price_s = _cell(vals, i_stock), _cell(vals, i_price)
         if sku.lower() in ("артикул", "номенклатура", "sku") or name.lower() in ("наименование", "номенклатура"):
             continue
 
-        is_header = (not code_1c and not name and bool(sku))
+        is_header = (not code_1c and not name and bool(sku) and not stock_s and not price_s)
         if is_header:
             sec_title = sku.strip()
             matched_sec = None
@@ -872,6 +960,70 @@ def load_cached_csv_rows(csv_path: str) -> List[Dict]:
         return list(csv.DictReader(f))
 
 
+def merge_rinscom_rows(rows_list: List[List[Dict]]) -> List[Dict]:
+    """
+    Merge rows from multiple Rinscom sources, deduplicating by SKU.
+    Keeps the row with higher stock or more recent price.
+    """
+    merged: Dict[str, Dict] = {}
+    for rows in rows_list:
+        for row in rows:
+            sku = (row.get("sku") or "").strip().upper()
+            if not sku:
+                continue
+            if sku not in merged:
+                merged[sku] = row
+            else:
+                # Keep row with higher stock
+                cur_stock = int(merged[sku].get("stock") or 0)
+                new_stock = int(row.get("stock") or 0)
+                if new_stock > cur_stock:
+                    merged[sku] = row
+                elif new_stock == cur_stock:
+                    # If same stock, keep higher price (more recent)
+                    cur_price = float(merged[sku].get("price") or 0)
+                    new_price = float(row.get("price") or 0)
+                    if new_price > cur_price:
+                        merged[sku] = row
+    return list(merged.values())
+
+
+def build_rinscom_catalog(grades_path: str = "data/grades.csv") -> Tuple[List[Dict], Dict]:
+    """
+    Build combined Rinscom catalog from all available Rinscom XLSX files.
+    Returns (parsed_rows, stats).
+    """
+    grades_lookup = load_grades_lookup(grades_path)
+    all_rinscom_rows = []
+    source_stats = {}
+    
+    for xlsx_path in RINSCOM_XLSX_FILES:
+        if not os.path.exists(xlsx_path):
+            continue
+        try:
+            parsed_rows, fmt = parse_xlsx_to_rows(xlsx_path, grades_lookup)
+        except Exception as e:
+            print(f"[WARN] Skipping invalid Rinscom file {xlsx_path}: {e}")
+            continue
+        if fmt != "rinscom":
+            continue
+        # Add source file info to each row
+        for row in parsed_rows:
+            row["_rinscom_source"] = os.path.basename(xlsx_path)
+        all_rinscom_rows.append(parsed_rows)
+        source_stats[os.path.basename(xlsx_path)] = len(parsed_rows)
+    
+    if not all_rinscom_rows:
+        return [], {"total": 0, "sources": source_stats}
+    
+    merged_rows = merge_rinscom_rows(all_rinscom_rows)
+    stats = save_catalog_rows(merged_rows, CATALOG_RINSCOM_CSV)
+    stats["detected_format"] = "rinscom_combined"
+    stats["sources"] = source_stats
+    print(f"Сохранено {stats['total']} позиций (Rinscom объединено из {len(all_rinscom_rows)} источников) -> {CATALOG_RINSCOM_CSV}")
+    return merged_rows, stats
+
+
 def build_catalog(
     price_path: str = RINSCOM_DEFAULT_XLSX,
     out_path: str = "data/catalog.csv",
@@ -905,9 +1057,10 @@ def build_catalog(
 
 def build_combined_catalog(paths: List[str], out_path: str = "data/catalog.csv", grades_path: str = "data/grades.csv") -> Dict:
     grades_lookup = load_grades_lookup(grades_path)
-    r_rows = load_cached_csv_rows(CATALOG_RINSCOM_CSV)
-    if not r_rows and os.path.exists(RINSCOM_DEFAULT_XLSX):
-        r_rows, _ = parse_xlsx_to_rows(RINSCOM_DEFAULT_XLSX, grades_lookup)
+    
+    # Build combined Rinscom catalog from all available sources
+    r_rows, _ = build_rinscom_catalog(grades_path)
+    
     q_rows = load_cached_csv_rows(CATALOG_QTOOL_CSV)
     if not q_rows and os.path.exists(QTOOL_DEFAULT_XLSX):
         q_rows, _ = parse_xlsx_to_rows(QTOOL_DEFAULT_XLSX, grades_lookup)
@@ -925,14 +1078,27 @@ def build_combined_catalog(paths: List[str], out_path: str = "data/catalog.csv",
 
 
 if __name__ == "__main__":
-    p_in = sys.argv[1] if len(sys.argv) > 1 else RINSCOM_DEFAULT_XLSX
-    p_out = sys.argv[2] if len(sys.argv) > 2 else "data/catalog.csv"
-    if not os.path.exists(p_in):
-        print(f"Файл {p_in} не найден локально, пробуем скачать с {RINSCOM_PRICE_URL}...")
-        ok, msg = download_price_sale(p_in)
-        print(msg)
-    if os.path.exists(p_in):
-        build_catalog(p_in, p_out)
+    import argparse
+    parser = argparse.ArgumentParser(description="Build catalog from Rinscom and/or qtool price files")
+    parser.add_argument("--rinscom-only", action="store_true", help="Build only Rinscom catalog from all sources")
+    parser.add_argument("--combined", action="store_true", help="Build combined catalog (Rinscom + qtool)")
+    parser.add_argument("input", nargs="?", default=RINSCOM_DEFAULT_XLSX, help="Input file (for single file mode)")
+    parser.add_argument("output", nargs="?", default="data/catalog.csv", help="Output CSV path")
+    args = parser.parse_args()
+    
+    if args.rinscom_only:
+        build_rinscom_catalog()
+    elif args.combined:
+        build_combined_catalog([])
+    else:
+        p_in = args.input
+        p_out = args.output
+        if not os.path.exists(p_in):
+            print(f"Файл {p_in} не найден локально, пробуем скачать с {RINSCOM_PRICE_URLS[0]}...")
+            ok, msg = download_price_sale(p_in)
+            print(msg)
+        if os.path.exists(p_in):
+            build_catalog(p_in, p_out)
 
 
 # Алиас для обратной совместимости с src/engine.py

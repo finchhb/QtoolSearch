@@ -38,12 +38,14 @@ class SearchRequest(BaseModel):
     query: str
     debug: bool = False
     limit: int = 5
+    sources: List[str] = []  # ["qtool", "rinscom", "both"]
 
 
 class BatchSearchRequest(BaseModel):
     queries: list[str]
     debug: bool = False
     limit: int = 5
+    sources: List[str] = []
 
 
 class ExportRequest(BaseModel):
@@ -58,11 +60,12 @@ class RefineSearchRequest(BaseModel):
 
 
 class SourceSwitchRequest(BaseModel):
-    source: str  # "qtool" | "rinscom" | "both"
+    source: str = ""  # legacy single source
+    sources: List[str] = []  # new multi-source: ["qtool", "rinscom", "both"]
 
 
 class SyncRequest(BaseModel):
-    source: str = "all"  # "all" | "qtool" | "rinscom"
+    source: str = "all"  # "all" | "qtool" | "rinscom" | "rebuild"
 
 
 class TrainAddRequest(BaseModel):
@@ -81,7 +84,7 @@ class TrainTestRequest(BaseModel):
     query: str
 
 
-app = FastAPI(title="QtoolSearch API", version="5.0.0")
+app = FastAPI(title="QtoolSearch API", version="5.1.0")
 
 # CORS for Streamlit frontend
 app.add_middleware(
@@ -143,11 +146,46 @@ def get_insert_prefixes() -> set:
     return set()
 
 
+# Маппинг имён групп классификатора (русские отображаемые имена) -> категории каталога.
+# Если группа не имеет чёткого соответствия категории каталога (например, «Фрезы»),
+# значение None означает «не фильтровать по категории жёстко», искать по тексту.
+GROUP_TO_CATEGORY: dict[str, str | None] = {
+    "пластины": "turning_insert",
+    "пластина": "turning_insert",
+    "пластины твердосплавные": "turning_insert",
+    "державки": "turning_holder",
+    "державка": "turning_holder",
+    "державки и резцы": "turning_holder",
+    "метчики": "thread_insert",
+    "метчик": "thread_insert",
+    "фрезы": "turning_insert",
+    "фреза": "turning_insert",
+    "сверла": None,
+    "сверло": None,
+    "разверты": None,
+    "развертка": None,
+    "зенковки": None,
+    "зенковка": None,
+    "пилы": None,
+    "пила": None,
+    "плашки": None,
+    "плашка": None,
+}
+
+
+def resolve_category(group: Optional[str]) -> Optional[str]:
+    """Преобразует group классификатора в категорию каталога или None (без фильтра по категории)."""
+    if not group:
+        return None
+    key = group.strip().lower()
+    return GROUP_TO_CATEGORY.get(key)
+
+
 # ------------------------------------------------------------------
 # Shared search helper (deduplicated across single/batch endpoints)
 # ------------------------------------------------------------------
 def _run_single_search(query_text: str, eng: ToolAdvisorEngine, insert_prefixes: set,
-                       limit: int = 5, debug: bool = False) -> Dict[str, Any]:
+                       limit: int = 5, debug: bool = False, sources: List[str] = None) -> Dict[str, Any]:
     """
     Run a single query search and return a standardized result dict.
     Handles classification, Query construction, site search, and ISO grade detection.
@@ -176,11 +214,37 @@ def _run_single_search(query_text: str, eng: ToolAdvisorEngine, insert_prefixes:
     if classification.inferred_attrs:
         q.attrs.update(classification.inferred_attrs)
 
+    # Determine which engine to use based on sources
+    # If rinscom or both selected, use HybridSearchEngine (price catalogs)
+    # If only qtool, use site_engine (qtool.ru /upload catalog)
+    active_source = "rinscom"  # default
+    if sources:
+        if "both" in sources or set(sources) == {"qtool", "rinscom"}:
+            active_source = "both"
+        elif "rinscom" in sources and "qtool" not in sources:
+            active_source = "rinscom"
+        elif "qtool" in sources and "rinscom" not in sources:
+            active_source = "qtool"
+
+    if active_source in ("rinscom", "both"):
+        try:
+            eng.switch_source(active_source)
+        except Exception:
+            pass
+
     site_engine = eng.get_site_engine()
-    if site_engine:
+    if site_engine and active_source == "qtool":
+        # Use qtool.ru site catalog
         search_result = site_engine.search(q.text, limit=limit)
     else:
-        search_result = {"products": [], "total_found": 0}
+        # Use HybridSearchEngine (price catalogs: rinscom, qtool, both)
+        resolved_category = resolve_category(q.family) or "turning_insert"
+        search_result = eng.search_engine.search(
+            category=resolved_category,
+            text_query=q.text,
+            limit=limit,
+            active_source=active_source,
+        )
     products = search_result.get("products", [])
 
     # Check for unknown grade and flag needs_iso_selection
@@ -209,8 +273,24 @@ def _run_single_search(query_text: str, eng: ToolAdvisorEngine, insert_prefixes:
 
 
 def _run_batch_queries(queries: List[str], eng: ToolAdvisorEngine, insert_prefixes: set,
-                       limit: int = 5, debug: bool = False) -> List[Dict[str, Any]]:
+                       limit: int = 5, debug: bool = False, sources: List[str] = None) -> List[Dict[str, Any]]:
     """Run multiple queries and return standardized batch results."""
+    # Determine active source
+    active_source = "rinscom"
+    if sources:
+        if "both" in sources or set(sources) == {"qtool", "rinscom"}:
+            active_source = "both"
+        elif "rinscom" in sources and "qtool" not in sources:
+            active_source = "rinscom"
+        elif "qtool" in sources and "rinscom" not in sources:
+            active_source = "qtool"
+
+    if active_source in ("rinscom", "both"):
+        try:
+            eng.switch_source(active_source)
+        except Exception:
+            pass
+
     site_engine = eng.get_site_engine()
     batch_results = []
 
@@ -226,10 +306,16 @@ def _run_batch_queries(queries: List[str], eng: ToolAdvisorEngine, insert_prefix
             if classification.inferred_attrs:
                 q.attrs.update(classification.inferred_attrs)
 
-            if site_engine:
+            if site_engine and active_source == "qtool":
                 search_result = site_engine.search(query_text, limit=limit)
             else:
-                search_result = {"products": [], "total_found": 0}
+                resolved_category = resolve_category(q.family) or "turning_insert"
+                search_result = eng.search_engine.search(
+                    category=resolved_category,
+                    text_query=q.text,
+                    limit=limit,
+                    active_source=active_source,
+                )
             products = search_result.get("products", [])
 
             # Check for unknown grade
@@ -298,7 +384,7 @@ async def startup_sync_all():
 # ------------------------------------------------------------------
 @app.get("/healthz")
 async def healthz():
-    return {"ok": True, "version": "5.0.0"}
+    return {"ok": True, "version": "5.1.0"}
 
 
 @app.get("/api/status")
@@ -312,6 +398,7 @@ async def api_status():
         "by_family": st.get("by_family") or {},
         "source": st.get("active_source"),
         "source_label": st.get("source_label", ""),
+        "price_dates": eng.get_price_dates(),
     }
 
 
@@ -347,13 +434,13 @@ async def api_search(req: SearchRequest):
     # Single query
     if len(items) == 1:
         result = _run_single_search(req.query, eng, insert_prefixes,
-                                     limit=req.limit, debug=req.debug)
+                                     limit=req.limit, debug=req.debug, sources=req.sources)
         return result
 
     # Batch query (2+ lines)
     batch_results = _run_batch_queries(
         [i.query for i in items], eng, insert_prefixes,
-        limit=req.limit, debug=req.debug
+        limit=req.limit, debug=req.debug, sources=req.sources
     )
     # Attach qty from parsed items
     for res, item in zip(batch_results, items):
@@ -373,7 +460,7 @@ async def api_batch_search(req: BatchSearchRequest):
 
     batch_results = _run_batch_queries(
         req.queries, eng, insert_prefixes,
-        limit=req.limit, debug=req.debug
+        limit=req.limit, debug=req.debug, sources=req.sources
     )
 
     return {"mode": "batch", "results": batch_results}
@@ -437,9 +524,27 @@ async def api_export_xlsx(payload: ExportRequest):
 # ------------------------------------------------------------------
 @app.post("/api/source/switch")
 async def api_source_switch(req: SourceSwitchRequest):
-    """Переключить активный источник каталога: qtool | rinscom | both."""
+    """Переключить активный источник(и) каталога: qtool | rinscom | both | [qtool, rinscom]."""
     eng = get_engine()
-    ok, msg, st = eng.switch_source(req.source)
+    
+    # Handle new multi-source format
+    if req.sources:
+        if "both" in req.sources:
+            ok, msg, st = eng.switch_source("both")
+        elif set(req.sources) == {"qtool", "rinscom"}:
+            # Both selected individually = both
+            ok, msg, st = eng.switch_source("both")
+        elif req.sources == ["qtool"]:
+            ok, msg, st = eng.switch_source("qtool")
+        elif req.sources == ["rinscom"]:
+            ok, msg, st = eng.switch_source("rinscom")
+        else:
+            # Default to first source
+            ok, msg, st = eng.switch_source(req.sources[0])
+    else:
+        # Legacy single source
+        ok, msg, st = eng.switch_source(req.source)
+    
     return {"ok": ok, "message": msg, "stats": st}
 
 
@@ -448,6 +553,7 @@ async def api_source_status():
     """Получить текущий источник и статистику каталога."""
     eng = get_engine()
     st = eng.get_catalog_stats()
+    price_dates = eng.get_price_dates()
     return {
         "active_source": st.get("active_source"),
         "source_label": st.get("source_label", ""),
@@ -458,6 +564,7 @@ async def api_source_status():
         "price_date_qtool": st.get("price_date_qtool"),
         "price_date_rinscom": st.get("price_date_rinscom"),
         "price_source_date": st.get("price_source_date"),
+        "price_dates": price_dates,
     }
 
 
@@ -466,15 +573,17 @@ async def api_source_status():
 # ------------------------------------------------------------------
 @app.post("/api/sync")
 async def api_sync(req: SyncRequest):
-    """Скачать и пересобрать прайс-лист(ы): all | qtool | rinscom."""
+    """Скачать и пересобрать прайс-лист(ы): all | qtool | rinscom | rebuild."""
     eng = get_engine()
     source = req.source or "all"
     if source == "qtool":
         ok, msg, st = eng.sync_price_from_qtool()
     elif source == "rinscom":
         ok, msg, st = eng.sync_price_from_rinscom()
-    else:
+    elif source == "rebuild":
         ok, msg, st = eng.rebuild_both()
+    else:
+        ok, msg, st = eng.sync_all()
     return {"ok": ok, "message": msg, "stats": st}
 
 
