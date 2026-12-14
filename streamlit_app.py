@@ -3,10 +3,11 @@ Streamlit UI for QtoolSearch v5 - Qtool.ru branded interface.
 Features: resizable textarea, file uploader, auto-formatting, batch export,
 copy icons on every product/answer, price source selector, parser training.
 """
-import streamlit as st
-import requests
 import io
-from typing import List, Dict, Any
+import requests
+import streamlit as st
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List
 
 # Import batch parser for local processing
 from src.qtool_search.batch_parser import (
@@ -66,6 +67,19 @@ OPERATION_LABELS = {
     "semi_finishing": "получистовая",
     "roughing": "черновая",
 }
+
+MSK = timezone(timedelta(hours=3))
+
+
+def format_msk(iso_str: str) -> str:
+    """Форматирует ISO-дату в MSK (UTC+3) в виде DD.MM.YYYY HH:MM MSK."""
+    if not iso_str:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+        return dt.astimezone(MSK).strftime("%d.%m.%Y %H:%M MSK")
+    except Exception:
+        return iso_str
 
 
 # ─── CSS: Qtool.ru фирменный стиль ───
@@ -473,7 +487,7 @@ DEFAULTS = {
     "batch_results": None,
     "single_result": None,
     "debug_mode": False,
-    "active_source": "both",
+    "active_sources": ["both"],
     "source_status": None,
     "training_open": False,
     "train_query": "",
@@ -544,21 +558,24 @@ def fetch_source_status():
     data = api_request("GET", "/api/source/status")
     if data:
         st.session_state.source_status = data
-        st.session_state.active_source = data.get("active_source", "both")
+        active = data.get("active_source", "both")
+        # Convert to list format
+        if active == "both":
+            st.session_state.active_sources = ["both"]
+        elif active in ("qtool", "rinscom"):
+            st.session_state.active_sources = [active]
     return data
 
 
-def switch_source(source: str):
-    """Switch price source on backend."""
-    data = api_post_json("/api/source/switch", {"source": source})
+def switch_sources(sources: list):
+    """Switch price sources on backend."""
+    data = api_post_json("/api/source/switch", {"sources": sources})
     if data and data.get("ok"):
-        st.session_state.active_source = source
-        if data.get("stats"):
-            st.session_state.source_status = data["stats"]
-        st.success(f"✅ Источник переключён: {data.get('message', source)}")
+        st.session_state.active_sources = sources
+        st.success(f"✅ Источники переключены: {data.get('message', ', '.join(sources))}")
         st.rerun()
     elif data:
-        st.error(f"❌ Ошибка переключения источника: {data.get('message', 'неизвестная ошибка')}")
+        st.error(f"❌ Ошибка переключения источников: {data.get('message', 'неизвестная ошибка')}")
 
 
 def sync_prices(source: str = "all"):
@@ -582,17 +599,20 @@ def run_search():
     items = parse_multiline_text(st.session_state.query_text)
     is_batch = len(items) > 1
 
-    with st.spinner("Поиск в каталоге Qtool.ru..."):
+    with st.spinner("Поиск в каталоге..."):
         try:
+            sources = st.session_state.active_sources
             if is_batch:
                 data = api_post_json("/api/batch-search", {
                     "queries": [i.query for i in items],
                     "debug": st.session_state.get("debug_mode", False),
+                    "sources": sources,
                 })
             else:
                 data = api_post_json("/api/search", {
                     "query": st.session_state.query_text,
                     "debug": st.session_state.get("debug_mode", False),
+                    "sources": sources,
                 })
 
             if data:
@@ -644,14 +664,16 @@ def render_product_card(p: Dict[str, Any], copy_key: str, copy_label: str = "П�
 
     sku = p.get("sku", "—")
     name = p.get("name", "Без названия")
+    price_display = p.get("price_display", "—")
     price = p.get("price", 0)
     brand = p.get("brand", "—")
     url = p.get("qtool_url", p.get("url", "#"))
+    price_on_request = p.get("price_on_request", False)
 
     copy_text = f"{name}\nАртикул: {sku}"
     if show_brand:
         copy_text += f"\nБренд: {brand}"
-    copy_text += f"\nЦена: {price:,.0f} ₽"
+    copy_text += f"\nЦена: {price_display}"
     if show_stock:
         copy_text += f"\nСклад: {stock_text}"
     copy_text += f"\nСсылка: {url}"
@@ -667,7 +689,7 @@ def render_product_card(p: Dict[str, Any], copy_key: str, copy_label: str = "П�
             </div>
         </div>
         <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 180px;">
-            <div class="product-price">{price_prefix}{price:,.0f} ₽</div>
+            <div class="product-price">{price_prefix}{price_display}</div>
             <a href="{url}" target="_blank" style="color: #FF5A00; text-decoration: none; font-size: 13px;">Открыть в каталоге →</a>
         </div>
     </div>
@@ -785,6 +807,7 @@ def render_batch_results(data: Dict[str, Any]):
         best = matches[0] if matches else {}
         stock = best.get("stock", 0)
         stock_class = "stock-ok" if stock > 10 else ("stock-low" if stock > 0 else "stock-none")
+        price_display = best.get("price_display", "—")
 
         st.markdown(f"""
         <tr>
@@ -794,7 +817,7 @@ def render_batch_results(data: Dict[str, Any]):
             <td>{r.get('group', '—')}{' → ' + r.get('sub_category', '') if r.get('sub_category') else ''}</td>
             <td class="mono">{best.get('sku', '—')}</td>
             <td>{best.get('name', 'Совпадений не найдено')}</td>
-            <td class="mono">{best.get('price', '') or '—'} ₽</td>
+            <td class="mono">{price_display}</td>
             <td><span class="{stock_class} product-stock">{stock if stock else 'нет'}</span></td>
         </tr>
         """, unsafe_allow_html=True)
@@ -1027,58 +1050,57 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Source selector + status
-st.markdown('<div class="source-selector">', unsafe_allow_html=True)
+with st.container():
+    st.markdown('<div class="source-selector">', unsafe_allow_html=True)
 
-col_src1, col_src2, col_src3, col_src4, col_src5 = st.columns([1, 1, 1, 1, 2])
-with col_src1:
-    _active = st.session_state.active_source == "qtool"
-    _cls = "src-btn active" if _active else "src-btn"
-    st.markdown(f'<div class="{_cls}">', unsafe_allow_html=True)
-    if st.button("🏪 Qtool.ru" + ("  · АКТИВНО" if _active else ""), key="src_qtool", use_container_width=True,
-                 type="primary" if _active else "secondary"):
-        switch_source("qtool")
-    if _active:
-        st.markdown('<span class="src-badge">АКТИВНО</span>', unsafe_allow_html=True)
-    st.markdown('</div>', unsafe_allow_html=True)
-with col_src2:
-    _active = st.session_state.active_source == "rinscom"
-    _cls = "src-btn active" if _active else "src-btn"
-    st.markdown(f'<div class="{_cls}">', unsafe_allow_html=True)
-    if st.button("🏭 Rinscom.com" + ("  · АКТИВНО" if _active else ""), key="src_rinscom", use_container_width=True,
-                 type="primary" if _active else "secondary"):
-        switch_source("rinscom")
-    if _active:
-        st.markdown('<span class="src-badge">АКТИВНО</span>', unsafe_allow_html=True)
-    st.markdown('</div>', unsafe_allow_html=True)
-with col_src3:
-    _active = st.session_state.active_source == "both"
-    _cls = "src-btn active" if _active else "src-btn"
-    st.markdown(f'<div class="{_cls}">', unsafe_allow_html=True)
-    if st.button("🔀 Оба источника" + ("  · АКТИВНО" if _active else ""), key="src_both", use_container_width=True,
-                 type="primary" if _active else "secondary"):
-        switch_source("both")
-    if _active:
-        st.markdown('<span class="src-badge">АКТИВНО</span>', unsafe_allow_html=True)
-    st.markdown('</div>', unsafe_allow_html=True)
-with col_src4:
-    if st.button("⬇ Синхр. прайсов", key="src_sync", use_container_width=True):
-        sync_prices("all")
-with col_src5:
+    col_src1, col_src2, col_src3, col_src4 = st.columns([1, 1, 1, 2])
+    with col_src1:
+        qtool_selected = st.checkbox("🏪 Qtool.ru", value="qtool" in st.session_state.active_sources, key="src_qtool")
+    with col_src2:
+        rinscom_selected = st.checkbox("🏭 Rinscom.com", value="rinscom" in st.session_state.active_sources, key="src_rinscom")
+    with col_src3:
+        both_selected = st.checkbox("🔀 Оба источника", value="both" in st.session_state.active_sources, key="src_both")
+    with col_src4:
+        if st.button("⬇ Синхр. прайсов", key="src_sync", use_container_width=True):
+            sync_prices("all")
+
+    # Build active sources list
+    new_sources = []
+    if qtool_selected:
+        new_sources.append("qtool")
+    if rinscom_selected:
+        new_sources.append("rinscom")
+    if both_selected:
+        new_sources = ["both"]
+
+    if new_sources != st.session_state.active_sources:
+        st.session_state.active_sources = new_sources
+        switch_sources(new_sources)
+
+    # Status display
     if st.session_state.source_status:
         src = st.session_state.source_status
-        d_q = src.get("price_date_qtool") or "—"
-        d_r = src.get("price_date_rinscom") or "—"
-        q_cls = "qtool" if src.get("price_date_qtool") else "none"
-        r_cls = "rinscom" if src.get("price_date_rinscom") else "none"
+        price_dates = src.get("price_dates", {})
+        qtool_date = format_msk(price_dates.get("qtool", ""))
+        
+        # Collect all Rinscom dates
+        rinscom_dates = []
+        for key, value in price_dates.items():
+            if key.startswith("rinscom_"):
+                name = key.replace("rinscom_", "").replace("_", " ").title()
+                formatted = format_msk(value)
+                rinscom_dates.append(f"{name}: <b>{formatted}</b>")
+        
+        rinscom_display = " &nbsp;|&nbsp; ".join(rinscom_dates) if rinscom_dates else f"Rinscom.com: <b>{format_msk(price_dates.get('rinscom', ''))}</b>"
+        
         st.markdown(f"""
         <div class="status-indicator">
             <span class="status-dot"></span>
             <span>Источник: <b>{src.get('source_label', src.get('active_source', '—'))}</b> | 
            позиций: <b>{src.get('total', 0)}</b> | в наличии: <b>{src.get('in_stock', 0)}</b></span>
         </div>
-        <div class="src-dates">
-            qtool.ru прайс: <span class="src-date {q_cls}">{d_q}</span> |
-            Rinscom.com прайс: <span class="src-date {r_cls}">{d_r}</span>
+        <div class="status-indicator" style="margin-top: 4px;">
+            <span style="font-size: 11px; color: #64748B;">qtool.ru: <b>{qtool_date}</b> &nbsp;|&nbsp; {rinscom_display}</span>
         </div>
         """, unsafe_allow_html=True)
     else:
@@ -1086,7 +1108,7 @@ with col_src5:
             fetch_source_status()
             st.rerun()
 
-st.markdown('</div>', unsafe_allow_html=True)
+    st.markdown('</div>', unsafe_allow_html=True)
 
 # Auto-sync on first load
 if not st.session_state.source_initialized:
@@ -1185,4 +1207,4 @@ with st.expander("🎓 Обучение парсера — добавить эт
 
 # Footer
 st.markdown("---")
-st.caption("QtoolSearch v5 · Пакетный парсинг спецификаций · API: FastAPI + Streamlit · Данные: qtool.ru / Rinscom.com")
+st.caption("QtoolSearch v5.1 · Пакетный парсинг спецификаций · API: FastAPI + Streamlit · Данные: qtool.ru / Rinscom.com")

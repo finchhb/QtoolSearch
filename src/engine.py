@@ -37,11 +37,12 @@ from build_catalog import (
     QTOOL_DEFAULT_XLSX,
     QTOOL_PRICE_URL,
     RINSCOM_DEFAULT_XLSX,
-    RINSCOM_PRICE_URL,
+    RINSCOM_PRICE_URLS,
+    RINSCOM_XLSX_FILES,
     build_catalog,
     build_combined_catalog,
-    download_price_sale,
-    download_qtool_price,
+    build_rinscom_catalog,
+    download_rinscom_prices,
 )
 from src import iso1832, rates, training
 from src.analogs_engine import AnalogsEngine
@@ -60,7 +61,12 @@ from src.materials_mapping import (
     find_unknown_marks,
 )
 from src.reviewer import Reviewer
-from src.site_catalog import SITE_CSV, load_site_catalog
+from src.site_catalog import (
+    SITE_CSV,
+    discover_plates_url,
+    download_file,
+    load_site_catalog,
+)
 
 HOLDER_TO_INSERT_MAP = {
     "PCLN": ("CNMG", "C", "12"),
@@ -83,7 +89,7 @@ HOLDER_TO_INSERT_MAP = {
 }
 
 INSERT_TO_HOLDERS_INFO = {
-    "CNMG": "Наружные державки: PCLNR/L 2525M12, MCLNR/L 2525M12 (или 2020K12); расточные оправки: S25S-PCLNR12, S32T-PCLNR12",
+    "CNMG": "Наружные державки: PCLNR/L 2525M12, MCLNR/L 2525M12 (или 2020K12); расточные оправки: S25S-PCLNR12",
     "WNMG": "Наружные державки: PWLNR/L 2525M08, MWLNR/L 2525M08 (или 2020K08); расточные оправки: S25S-PWLNR08",
     "TNMG": "Наружные державки: PTGNR/L 2525M16, MTGNR/L 2525M16 (или 2020K16); расточные оправки: S25S-PTGNR16",
     "TNMA": "Наружные державки: PTGNR/L 2525M16, MTGNR/L 2525M16; расточные оправки: S25S-PTGNR16",
@@ -98,6 +104,8 @@ INSERT_TO_HOLDERS_INFO = {
     "TCGT": "Наружные державки: STGCR/L 2020K16; расточные оправки: S16Q-STGCR11, S20S-STGCR16",
     "VBMT": "Наружные державки: SVJBR/L 2020K16, SVJBR/L 2525M16; расточные оправки: S20S-SVJBR16",
 }
+
+PRICE_META_PATH = os.path.join("data", "price_meta.json")
 
 
 class ToolAdvisorEngine:
@@ -120,7 +128,8 @@ class ToolAdvisorEngine:
         auto_sync_rinscom: bool = False,
     ):
         self.catalog_path = catalog_path
-        self.price_xlsx_path = price_xlsx_path
+        self.price_xlsx_path = price_xlsx_path  # Primary Rinscom file (price_sale.xlsx)
+        self.rinscom_xlsx_files = RINSCOM_XLSX_FILES  # All Rinscom files
         self.qtool_xlsx_path = qtool_xlsx_path
         self.cross_codes_path = cross_codes_path
         self.grades_path = grades_path
@@ -135,6 +144,9 @@ class ToolAdvisorEngine:
         self._state_lock = threading.Lock()
         self.price_date_qtool: Optional[str] = None
         self.price_date_rinscom: Optional[str] = None
+        # Persistent price metadata: url -> {etag, last_modified, sha256, file, downloaded_at}
+        self._price_meta_path = PRICE_META_PATH
+        self._price_dates: Dict[str, Any] = self._load_price_meta()
 
         if os.path.exists("smennie_plastini_ISO_tochenie_03.11.26.xlsx"):
             self.qtool_xlsx_path = "smennie_plastini_ISO_tochenie_03.11.26.xlsx"
@@ -191,76 +203,165 @@ class ToolAdvisorEngine:
         st = self.get_catalog_stats()
         return True, f"Оба магазина пересобраны: {st['total']} поз., в наличии {st['in_stock']}", st
 
+    def _load_price_meta(self) -> Dict[str, Any]:
+        """Загружает метаданные прайсов (etag, last_modified, sha256) из data/price_meta.json."""
+        try:
+            with open(self._price_meta_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _save_price_meta(self) -> None:
+        """Атомарно записывает метаданные прайсов в data/price_meta.json."""
+        os.makedirs(os.path.dirname(self._price_meta_path) or ".", exist_ok=True)
+        tmp = self._price_meta_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self._price_dates, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, self._price_meta_path)
+
+    def _price_date_for(self, url: str) -> str:
+        """Возвращает дату прайса (Last-Modified, ISO 8601 UTC) для указанного URL."""
+        meta = self._price_dates.get(url, {})
+        lm = meta.get("last_modified", "")
+        if lm:
+            return lm
+        file_path = meta.get("file", "")
+        if file_path and os.path.exists(file_path):
+            try:
+                from datetime import datetime, timezone
+                mtime = os.path.getmtime(file_path)
+                return datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
+            except OSError:
+                pass
+        return ""
+
     def sync_all(self) -> Tuple[bool, str, Dict]:
-        """Обновляет ОБЕ таблицы (qtool.ru и Rinscom.com): скачивает прайсы и пересобирает объединённый каталог."""
+        """Обновляет ОБЕ таблицы (qtool.ru и Rinscom.com): скачивает прайсы через conditional GET и пересобирает объединённый каталог."""
         msgs = []
-        ok_q, m_q = download_qtool_price(QTOOL_DEFAULT_XLSX, url=QTOOL_PRICE_URL)
-        msgs.append("qtool.ru: " + ("скачан" if ok_q else "не скачан, использую локальный файл") + f" ({m_q})")
-        ok_r, m_r = download_price_sale(RINSCOM_DEFAULT_XLSX, url=RINSCOM_PRICE_URL)
-        msgs.append("Rinscom.com: " + ("скачан" if ok_r else "не скачан, использую локальный файл") + f" ({m_r})")
-        if not (ok_q or ok_r):  # ничего нового — каталог не трогаем, но обе таблицы должны быть активны
+
+        # qtool.ru: discover URL, then conditional download
+        qtool_url = discover_plates_url() or QTOOL_PRICE_URL
+        meta_q = self._price_dates.get(qtool_url, {})
+        try:
+            res_q = download_file(qtool_url, QTOOL_DEFAULT_XLSX, prev_meta=meta_q)
+            if res_q["status"] == "not_modified":
+                msgs.append("qtool.ru: без изменений")
+            else:
+                msgs.append(f"qtool.ru: скачан ({res_q.get('bytes', 0)//1024} КБ)")
+                self._price_dates[qtool_url] = {
+                    "url": qtool_url,
+                    "etag": res_q.get("etag", ""),
+                    "last_modified": res_q.get("last_modified", ""),
+                    "sha256": res_q.get("sha256", ""),
+                    "file": QTOOL_DEFAULT_XLSX,
+                    "downloaded_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                }
+                self.qtool_xlsx_path = QTOOL_DEFAULT_XLSX
+        except Exception as e:
+            msgs.append(f"qtool.ru: ошибка скачивания ({e})")
+
+        # Rinscom.com: download all price files
+        rinscom_results = download_rinscom_prices()
+        for dest, url in rinscom_results:
+            # Get file size for message
+            try:
+                size_kb = os.path.getsize(dest) // 1024
+            except OSError:
+                size_kb = 0
+            msgs.append(f"Rinscom.com ({os.path.basename(dest)}): скачан ({size_kb} КБ)")
+            self._price_dates[url] = {
+                "url": url,
+                "etag": "",  # download_rinscom_prices doesn't return etag
+                "last_modified": "",
+                "sha256": "",
+                "file": dest,
+                "downloaded_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+        self.price_xlsx_path = RINSCOM_DEFAULT_XLSX  # Primary file
+
+        self._save_price_meta()
+
+        downloaded = any("скачан" in m for m in msgs)
+        if not downloaded:
             ok, msg, st = self.switch_source("both")
             return ok, " | ".join(msgs) + f" → {msg}", st
-        if ok_q:
-            self.qtool_xlsx_path = QTOOL_DEFAULT_XLSX
-        if ok_r:
-            self.price_xlsx_path = RINSCOM_DEFAULT_XLSX
+
         ok, msg, st = self.rebuild_both()
         return ok, " | ".join(msgs) + f" → {msg}", st
 
-    def sync_price_from_rinscom(self, url: str = RINSCOM_PRICE_URL) -> Tuple[bool, str, Dict]:
-        """Скачивает свежий прайс с https://www.rinscom.com/downloads/price_sale.xlsx и активирует базу Rinscom.com."""
-        dest = RINSCOM_DEFAULT_XLSX
-        ok, msg = download_price_sale(dest, url=url)
-        if ok:
-            with self._state_lock:
-                self.price_xlsx_path = dest
-                self.active_source = "rinscom"
-                self.price_source_label = f"Rinscom.com ({url})"
-                self.price_date_rinscom = _now_str()
-            stats = build_catalog(dest, CATALOG_RINSCOM_CSV, self.grades_path)
-            if hasattr(self, "search_engine"):
-                self.search_engine.reload_catalog(CATALOG_RINSCOM_CSV, force=True)
-            return True, f"✅ Rinscom.com: {msg} — в базе {stats['total']} поз. (в наличии: {stats['in_stock']})", self.get_catalog_stats()
-        elif os.path.exists(CATALOG_RINSCOM_CSV) or os.path.exists(dest):
-            with self._state_lock:
-                self.active_source = "rinscom"
-                self.price_source_label = "Rinscom.com (локальная база price_sale.xlsx)"
-            if not os.path.exists(CATALOG_RINSCOM_CSV):
-                build_catalog(dest, CATALOG_RINSCOM_CSV, self.grades_path)
-            if hasattr(self, "search_engine"):
-                self.search_engine.reload_catalog(CATALOG_RINSCOM_CSV)
-            st = self.get_catalog_stats()
-            return True, f"ℹ️ Загружена локальная база Rinscom.com ({st['total']} поз., в наличии: {st['in_stock']})", st
-        else:
-            return False, msg, self.get_catalog_stats()
+    def sync_price_from_rinscom(self) -> Tuple[bool, str, Dict]:
+        """Скачивает все свежие прайсы с Rinscom.com и активирует объединённую базу Rinscom.com."""
+        rinscom_results = download_rinscom_prices()
+        if not rinscom_results:
+            return False, "Не удалось скачать ни один прайс Rinscom.com", self.get_catalog_stats()
+        
+        msgs = []
+        for dest, url in rinscom_results:
+            try:
+                size_kb = os.path.getsize(dest) // 1024
+            except OSError:
+                size_kb = 0
+            msgs.append(f"{os.path.basename(dest)}: скачан ({size_kb} КБ)")
+            self._price_dates[url] = {
+                "url": url,
+                "etag": "",
+                "last_modified": "",
+                "sha256": "",
+                "file": dest,
+                "downloaded_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+        
+        self._save_price_meta()
+        
+        # Build combined Rinscom catalog from all sources
+        r_rows, stats = build_rinscom_catalog(self.grades_path)
+        if not r_rows:
+            return False, "Не удалось собрать каталог Rinscom.com из скачанных файлов", self.get_catalog_stats()
+        
+        with self._state_lock:
+            self.price_xlsx_path = RINSCOM_DEFAULT_XLSX
+            self.active_source = "rinscom"
+            self.price_source_label = f"Rinscom.com (объединено из {len(rinscom_results)} источников)"
+            self.price_date_rinscom = _now_str()
+        
+        if hasattr(self, "search_engine"):
+            self.search_engine.reload_catalog(CATALOG_RINSCOM_CSV, force=True)
+        
+        return True, f"[OK] Rinscom.com: {'; '.join(msgs)} — в базе {stats['total']} поз. (в наличии: {stats['in_stock']})", self.get_catalog_stats()
 
     def sync_price_from_qtool(self, url: str = QTOOL_PRICE_URL) -> Tuple[bool, str, Dict]:
         """Скачивает свежий прайс с https://qtool.ru/upload/V/smennie_plastini_ISO_tochenie_03.11.26.xlsx и активирует базу qtool.ru."""
+        actual_url = discover_plates_url() or url
         dest = QTOOL_DEFAULT_XLSX
-        ok, msg = download_qtool_price(dest, url=url)
-        if ok:
-            with self._state_lock:
-                self.qtool_xlsx_path = dest
-                self.active_source = "qtool"
-                self.price_source_label = f"qtool.ru ({url})"
-                self.price_date_qtool = _now_str()
-            stats = build_catalog(dest, CATALOG_QTOOL_CSV, self.grades_path)
-            if hasattr(self, "search_engine"):
-                self.search_engine.reload_catalog(CATALOG_QTOOL_CSV, force=True)
-            return True, f"✅ qtool.ru: {msg} — в базе {stats['total']} поз. (в наличии: {stats['in_stock']})", self.get_catalog_stats()
-        elif os.path.exists(CATALOG_QTOOL_CSV) or os.path.exists(dest):
+        meta = self._price_dates.get(actual_url, {})
+        try:
+            res = download_file(actual_url, dest, prev_meta=meta)
+        except Exception as e:
+            return False, f"Ошибка скачивания {actual_url}: {e}", self.get_catalog_stats()
+        if res["status"] == "not_modified":
             with self._state_lock:
                 self.active_source = "qtool"
-                self.price_source_label = "qtool.ru (локальная база smennie_plastini_ISO_tochenie_03.11.26.xlsx)"
-            if not os.path.exists(CATALOG_QTOOL_CSV):
-                build_catalog(dest, CATALOG_QTOOL_CSV, self.grades_path)
-            if hasattr(self, "search_engine"):
-                self.search_engine.reload_catalog(CATALOG_QTOOL_CSV)
+                self.price_source_label = f"qtool.ru (без изменений, {actual_url})"
             st = self.get_catalog_stats()
-            return True, f"ℹ️ Включена локальная база qtool.ru ({st['total']} поз., в наличии: {st['in_stock']})", st
-        else:
-            return False, msg, self.get_catalog_stats()
+            return True, f"ℹ️ qtool.ru: прайс не изменился", st
+        self._price_dates[actual_url] = {
+            "url": actual_url,
+            "etag": res.get("etag", ""),
+            "last_modified": res.get("last_modified", ""),
+            "sha256": res.get("sha256", ""),
+            "file": dest,
+            "downloaded_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        self._save_price_meta()
+        with self._state_lock:
+            self.qtool_xlsx_path = dest
+            self.active_source = "qtool"
+            self.price_source_label = f"qtool.ru ({actual_url})"
+            self.price_date_qtool = _now_str()
+        stats = build_catalog(dest, CATALOG_QTOOL_CSV, self.grades_path)
+        if hasattr(self, "search_engine"):
+            self.search_engine.reload_catalog(CATALOG_QTOOL_CSV, force=True)
+        return True, f"✅ qtool.ru: скачан ({res.get('bytes', 0)//1024} КБ) — в базе {stats['total']} поз. (в наличии: {stats['in_stock']})", self.get_catalog_stats()
 
     def switch_source(self, source_key: str) -> Tuple[bool, str, Dict]:
         """Мгновенное переключение между кэшированными каталогами (< 1 мс из RAM-кэша)."""
@@ -280,6 +381,12 @@ class ToolAdvisorEngine:
             return self.sync_price_from_qtool()
 
         elif source_key == "both":
+            # Ensure Rinscom combined catalog exists
+            if not os.path.exists(CATALOG_RINSCOM_CSV):
+                # Try to build from available Rinscom files
+                rinscom_files = [f for f in self.rinscom_xlsx_files if os.path.exists(f)]
+                if rinscom_files:
+                    build_rinscom_catalog(self.grades_path)
             if not os.path.exists(CATALOG_BOTH_CSV):
                 paths = [p for p in (self.price_xlsx_path, self.qtool_xlsx_path) if os.path.exists(p)]
                 if paths:
@@ -297,15 +404,20 @@ class ToolAdvisorEngine:
                 return True, f"Активный источник: Оба магазина (Rinscom.com + qtool.ru) — {st['total']} поз. (в наличии: {st['in_stock']})", st
             return False, "Локальные файлы источников не найдены.", self.get_catalog_stats()
 
-        else:
-            if not os.path.exists(CATALOG_RINSCOM_CSV) and os.path.exists(self.price_xlsx_path):
-                build_catalog(self.price_xlsx_path, CATALOG_RINSCOM_CSV, self.grades_path)
-                if self.price_date_rinscom is None:
+        else:  # rinscom
+            if not os.path.exists(CATALOG_RINSCOM_CSV):
+                # Try to build combined Rinscom catalog from all available files
+                rinscom_files = [f for f in self.rinscom_xlsx_files if os.path.exists(f)]
+                if rinscom_files:
+                    build_rinscom_catalog(self.grades_path)
+                elif os.path.exists(self.price_xlsx_path):
+                    build_catalog(self.price_xlsx_path, CATALOG_RINSCOM_CSV, self.grades_path)
+                if self.price_date_rinscom is None and os.path.exists(self.price_xlsx_path):
                     self.price_date_rinscom = _mtime_str(self.price_xlsx_path)
             if os.path.exists(CATALOG_RINSCOM_CSV):
                 with self._state_lock:
                     self.active_source = "rinscom"
-                    self.price_source_label = f"Rinscom.com ({os.path.basename(self.price_xlsx_path)})"
+                    self.price_source_label = "Rinscom.com (объединено)"
                 self.search_engine.reload_catalog(CATALOG_RINSCOM_CSV)
                 st = self.get_catalog_stats()
                 return True, f"Активный источник: Rinscom.com ({st['total']} поз., в наличии: {st['in_stock']})", st
@@ -350,7 +462,7 @@ class ToolAdvisorEngine:
 
     def get_catalog_stats(self) -> Dict[str, Any]:
         site = self.get_site_engine()
-        if site and site.items:
+        if site and site.items and getattr(self, "active_source", "") == "qtool":
             by_family: Dict[str, int] = {}
             for it in site.items:
                 fam = it.get("family") or "other"
@@ -395,6 +507,26 @@ class ToolAdvisorEngine:
             "price_date_rinscom": d_r,
             "price_source_date": price_source_date,
         }
+
+    def get_price_dates(self) -> Dict[str, str]:
+        """Возвращает даты прайсов по источникам: {source: last_modified ISO 8601 UTC}."""
+        result: Dict[str, str] = {}
+        rinscom_dates = {}
+        for url, meta in self._price_dates.items():
+            if "qtool.ru" in url:
+                result["qtool"] = self._price_date_for(url)
+            elif "rinscom.com" in url:
+                # Use filename as key for multiple Rinscom sources
+                filename = meta.get("file", url).split("/")[-1].replace(".xlsx", "")
+                rinscom_dates[f"rinscom_{filename}"] = self._price_date_for(url)
+        # Add all Rinscom dates
+        result.update(rinscom_dates)
+        if not result:
+            result = {
+                "qtool": self._price_date_for(QTOOL_PRICE_URL),
+                "rinscom": self._price_date_for(RINSCOM_PRICE_URLS[0]),
+            }
+        return result
 
     def set_custom_instructions(self, instructions: str):
         with self._state_lock:
