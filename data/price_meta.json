@@ -1,0 +1,42 @@
+{
+ "https://qtool.ru/upload/V/smennie_plastini_ISO_tochenie_03.11.26.xlsx": {
+  "url": "https://qtool.ru/upload/V/smennie_plastini_ISO_tochenie_03.11.26.xlsx",
+  "etag": "\"6ae97bed-34ead6\"",
+  "last_modified": "Tue, 03 Nov 2026 06:15:09 GMT",
+  "sha256": "74d530c2df07b8bb13349b4fea42b039e1107dc6866df6b278815b04a1747f30",
+  "file": "data/smennie_plastini_ISO_tochenie_03.11.26.xlsx",
+  "downloaded_at": "2026-12-08 14:41:55"
+ },
+ "https://www.rinscom.com/downloads/price_sale.xlsx": {
+  "url": "https://www.rinscom.com/downloads/price_sale.xlsx",
+  "etag": "",
+  "last_modified": "",
+  "sha256": "",
+  "file": "data/price_sale.xlsx",
+  "downloaded_at": "2026-12-11 11:16:53"
+ },
+ "https://www.rinscom.com/downloads/price_sekira_stv.xlsx": {
+  "url": "https://www.rinscom.com/downloads/price_sekira_stv.xlsx",
+  "etag": "",
+  "last_modified": "",
+  "sha256": "",
+  "file": "data/price_sekira_stv.xlsx",
+  "downloaded_at": "2026-12-11 11:16:53"
+ },
+ "https://www.rinscom.com/deskarprice/": {
+  "url": "https://www.rinscom.com/deskarprice/",
+  "etag": "",
+  "last_modified": "",
+  "sha256": "",
+  "file": "data/deskarprice.xlsx",
+  "downloaded_at": "2026-12-11 11:16:53"
+ },
+ "https://www.rinscom.com/downloads/price_zumo.xlsx": {
+  "url": "https://www.rinscom.com/downloads/price_zumo.xlsx",
+  "etag": "",
+  "last_modified": "",
+  "sha256": "",
+  "file": "data/price_zumo.xlsx",
+  "downloaded_at": "2026-12-11 11:16:53"
+ }
+}
