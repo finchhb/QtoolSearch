@@ -90,6 +90,12 @@ _TAPER_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Коды резьбовых пластин: 08IR A60, 16IR AG60, 11IR A60, 16ER A60, 22IR N60
+_THREAD_INSERT_RE = re.compile(
+    r"\b(\d{2}[IEN][RLN]\s+[A][A-Z0-9]{2,4})\b",
+    re.IGNORECASE,
+)
+
 # Диаметр в запросе: "диаметр 63", "диаметром 10", "Ø 10"
 _DIAMETER_RE = re.compile(
     r"(?:диаметр[аом]?|диаметром|ø|⌀)\D{0,5}?(\d+(?:[.,]\d+)?)",
@@ -551,6 +557,11 @@ class CategoryClassifier:
         er_match = _ER_CODE_RE.search(upper_query)
         if er_match:
             extracted["er_code"] = er_match.group(1)
+
+        # Extract thread insert code (e.g., 08IR A60, 16IR AG60)
+        thread_insert_match = _THREAD_INSERT_RE.search(raw_query)
+        if thread_insert_match:
+            extracted["thread_insert_code"] = thread_insert_match.group(1).upper().replace(" ", "")
 
         # Extract taper (e.g., BT40, BT50)
         taper_match = _TAPER_RE.search(upper_query)

@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Import existing engine and classifier
 from src.catalog_search import Query
 from src.classifier.classifier import classify
+from src.classifier import config as classifier_config
 from src.engine import ToolAdvisorEngine
 from src.engine_factory import create_engine
 from src.exceptions import QtoolSearchError, ValidationError
@@ -238,10 +239,22 @@ def _run_single_search(query_text: str, eng: ToolAdvisorEngine, insert_prefixes:
         search_result = site_engine.search(q.text, limit=limit)
     else:
         # Use HybridSearchEngine (price catalogs: rinscom, qtool, both)
-        resolved_category = resolve_category(q.family) or "turning_insert"
+        # Категория берётся из листа классификатора (category_names), если есть —
+        # иначе через resolve_category от family. Это позволяет различать
+        # turning_insert и threading_insert для группы «Пластины».
+        resolved_category = None
+        if q.category_target and q.category_target.root_group_key and q.category_target.leaf_key:
+            _leaf_info = classifier_config.config.get_leaf_info(
+                q.category_target.root_group_key, q.category_target.leaf_key
+            )
+            if _leaf_info and _leaf_info.get("category_names"):
+                resolved_category = _leaf_info["category_names"][0]
+        if not resolved_category:
+            resolved_category = resolve_category(q.family) or "turning_insert"
         search_result = eng.search_engine.search(
             category=resolved_category,
             text_query=q.text,
+            insert_iso_code=q.attrs.get("thread_insert_code") or q.attrs.get("insert_iso_code"),
             limit=limit,
             active_source=active_source,
         )
@@ -309,10 +322,19 @@ def _run_batch_queries(queries: List[str], eng: ToolAdvisorEngine, insert_prefix
             if site_engine and active_source == "qtool":
                 search_result = site_engine.search(query_text, limit=limit)
             else:
-                resolved_category = resolve_category(q.family) or "turning_insert"
+                resolved_category = None
+                if q.category_target and q.category_target.root_group_key and q.category_target.leaf_key:
+                    _leaf_info = classifier_config.config.get_leaf_info(
+                        q.category_target.root_group_key, q.category_target.leaf_key
+                    )
+                    if _leaf_info and _leaf_info.get("category_names"):
+                        resolved_category = _leaf_info["category_names"][0]
+                if not resolved_category:
+                    resolved_category = resolve_category(q.family) or "turning_insert"
                 search_result = eng.search_engine.search(
                     category=resolved_category,
                     text_query=q.text,
+                    insert_iso_code=q.attrs.get("thread_insert_code") or q.attrs.get("insert_iso_code"),
                     limit=limit,
                     active_source=active_source,
                 )

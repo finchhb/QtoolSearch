@@ -736,6 +736,13 @@ def render_single_result(result: Dict[str, Any]):
         sub = result.get("sub_category", "")
         st.markdown(f'<div class="intent-pill">🎯 Категория: <strong>{result["group"]}</strong>{" → " + sub if sub else ""}</div>', unsafe_allow_html=True)
 
+    # Копия запроса (вопроса)
+    query_text = st.session_state.get("query_text", "")
+    if query_text:
+        col_q_copy, _ = st.columns([1, 6])
+        with col_q_copy:
+            copy_button(query_text, copy_key="copy_query_single", copy_label="Запрос")
+
     # ISO group selection for unknown grade
     if result.get("needs_iso_selection") and result.get("base_code"):
         render_iso_selector(
@@ -759,6 +766,24 @@ def render_single_result(result: Dict[str, Any]):
 
     for idx, p in enumerate(products):
         render_product_card(p, copy_key=f"copy_single_{idx}")
+
+    # Копия ответа (итоговая информация о подборе)
+    answer_lines = []
+    if result.get("group"):
+        answer_lines.append(f"Категория: {result['group']}")
+        if result.get("sub_category"):
+            answer_lines.append(f"Подкатегория: {result['sub_category']}")
+    answer_lines.append(f"Найдено позиций: {total}")
+    for p in products:
+        sku = p.get("sku", "—")
+        name = p.get("name", "Без названия")
+        price = p.get("price_display", "—")
+        stock = p.get("stock", 0)
+        answer_lines.append(f"{sku} — {name} | Цена: {price} | В наличии: {stock}")
+    answer_text = "\n".join(answer_lines)
+    col_a_copy, _ = st.columns([1, 6])
+    with col_a_copy:
+        copy_button(answer_text, copy_key="copy_answer_single", copy_label="Ответ")
 
 
 def render_batch_results(data: Dict[str, Any]):

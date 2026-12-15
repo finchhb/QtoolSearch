@@ -429,6 +429,13 @@ class HybridSearchEngine:
                 s.add("qtool")
             return s
 
+        # Жёсткая фильтрация по источнику: когда выбран только один магазин,
+        # позиции из другого магазина не должны попадать в выдачу даже при
+        # кросс-ссылках (в каталоге одного магазина могут быть товары с URL другого).
+        if active_source in ("rinscom", "qtool"):
+            want = "rinscom.com" if active_source == "rinscom" else "qtool.ru"
+            matches = [m for m in matches if want in (m["item"].get("source_site") or "").lower()]
+
         def balance(picked):
             picked = list(picked)
             if active_source != "both" or not picked or limit <= 0:

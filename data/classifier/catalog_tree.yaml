@@ -87,6 +87,7 @@ catalog_tree:
       rezba:
         name: "Резьбовые пластины"
         url_prefixes: ["/plastiny/rezbovye-plastiny/"]
+        category_names: ["threading_insert"]
         triggers: ["резьбовая пластина", "пластина резьбовая", "пл резьбовая"]
         default_attrs: {}
         clarification_hints: ["Уточните профиль (метрическая/дюймовая/трубная)", "Уточните шаг", "Уточните размер", "Уточните марку сплава"]
