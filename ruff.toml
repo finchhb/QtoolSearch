@@ -1,11 +1,18 @@
-target-version = "py39"
+target-version = "py312"
 line-length = 120
-extend-exclude = ["legacy", "work", "data", "__pycache__"]
+extend-exclude = ["legacy", "work", "data", "__pycache__", ".pytest_cache", "scripts", "php"]
 
 [lint]
-select = ["E4", "E7", "E9", "F", "I", "B"]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "C4", "PTH", "T20"]
 ignore = [
     # плотные однострочные ветки в парсерах (iso1832) — сознательный стиль, не ошибка
     "E701",
     "E702",
+    # print statements in scripts and app.py are intentional for logging
+    "T201",
 ]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false

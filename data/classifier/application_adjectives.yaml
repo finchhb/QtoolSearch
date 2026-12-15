@@ -1,0 +1,73 @@
+application_adjectives:
+  "фрезерн":
+    hints_group: "Фрезы"
+    hints_subtype: "концевая"
+  "фрезерован":
+    hints_group: "Фрезы"
+    hints_subtype: "концевая"
+  "сверлен":
+    hints_group: "Сверла"
+    hints_subtype: "спайральное"
+  "сверлильн":
+    hints_group: "Сверла"
+    hints_subtype: "спайральное"
+  "точен":
+    hints_group: "Пластины"
+    hints_subtype: "наружная"
+  "точильн":
+    hints_group: "Пластины"
+    hints_subtype: "наружная"
+  "растачив":
+    hints_group: "Сверла"
+    hints_subtype: "расточная"
+  "растачивал":
+    hints_group: "Сверла"
+    hints_subtype: "расточная"
+  "резьб":
+    hints_group: "Метчики"
+    hints_subtype: "машинный"
+  "нарезк":
+    hints_group: "Метчики"
+    hints_subtype: "машинный"
+  "канав":
+    hints_group: "Державки"
+    hints_subtype: "канавочная"
+  "отрезн":
+    hints_group: "Державки"
+    hints_subtype: "отрезная"
+  "наружн":
+    hints_group: "Державки"
+    hints_subtype: "наружная"
+  "внутрен":
+    hints_group: "Державки"
+    hints_subtype: "внутренняя"
+  "расточн":
+    hints_group: "Сверла"
+    hints_subtype: "расточная"
+  "центров":
+    hints_group: "Сверла"
+    hints_subtype: "центровое"
+  "фаск":
+    hints_group: "Фрезы"
+    hints_subtype: "фасковая"
+  "фасков":
+    hints_group: "Зенковки"
+    hints_subtype: "фасковая"
+  "зенк":
+    hints_group: "Зенковки"
+    hints_subtype: "фасковая"
+  "разверт":
+    hints_group: "Разверты"
+    hints_subtype: "стандартная"
+  "измерител":
+    hints_group: "Измерительный инструмент"
+    hints_subtype: "штанген"
+  "пил":
+    hints_group: "Пилы"
+    hints_subtype: "дисковая"
+  "пильный":
+    hints_group: "Пилы"
+    hints_subtype: "дисковая"
+  "ленточн":
+    hints_group: "Пилы"
+    hints_subtype: "ленточная"

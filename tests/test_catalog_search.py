@@ -1020,5 +1020,36 @@ class PilotSelftestTest(unittest.TestCase):
         self.assertEqual(res["total_found"], 1)
 
 
+class ArticleNumberInTextTest(unittest.TestCase):
+    """Артикул сайта внутри текста запроса — если однозначно определяет одну позицию, выводим только её."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.engine = CatalogSearchEngine([
+            item("accessory", "coolant_nozzle", 'Сопло круглое СОЖ 1/2" - 3/8 (9,6 мм) STV',
+                 sku="48014", stock=5, brand="STV"),
+            item("accessory", "coolant_nozzle", 'Сопло круглое СОЖ 3/4" STV',
+                 sku="48015", stock=3, brand="STV"),
+            item("insert", "turning_insert", "Пластина CNMG 120408", sku="CNMG120408",
+                 stock=100, brand="DESKAR"),
+        ])
+
+    def test_article_in_text_returns_single_product(self):
+        res = self.engine.search('48014 Сопло круглое СОЖ 1/2" - 3/8 (9,6мм) STV')
+        self.assertEqual([p["sku"] for p in res["products"]], ["48014"])
+        self.assertEqual(res["total_found"], 1)
+        self.assertEqual(res["level"], "точное")
+
+    def test_without_article_returns_all_matching(self):
+        res = self.engine.search('Сопло круглое СОЖ STV')
+        self.assertEqual({p["sku"] for p in res["products"]}, {"48014", "48015"})
+        self.assertEqual(res["total_found"], 2)
+
+    def test_nonexistent_article_falls_through_to_normal_search(self):
+        res = self.engine.search('99999 Сопло круглое СОЖ STV')
+        self.assertEqual({p["sku"] for p in res["products"]}, {"48014", "48015"})
+        self.assertEqual(res["total_found"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

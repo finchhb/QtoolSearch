@@ -1,0 +1,205 @@
+cases:
+  - query: "фреза трехсторонняя с напайными пластинами диаметром 63. ширина - 5мм . по алюминию"
+    expected:
+      group: "Фрезы"
+      subtype: "дисковая_трехсторонняя"
+      construction: "напайные"
+      diameter: 63
+      width: 5
+      material: "алюминий"
+      confidence: "high"
+
+  - query: "фреза концевая диаметр 10 мм по стали"
+    expected:
+      group: "Фрезы"
+      subtype: "концевая"
+      diameter: 10
+      material: "сталь"
+      confidence: "high"
+
+  - query: "пластина CNMG 120408 для точения стали"
+    expected:
+      group: "Пластины"
+      insert_code: "CNMG 120408"
+      purpose: "точение"
+      material: "сталь"
+      confidence: "high"
+
+  - query: "сверло спиральное 8.5 мм"
+    expected:
+      group: "Сверла"
+      subtype: "спайральное"
+      diameter: 8.5
+      confidence: "high"
+
+  - query: "державка PCLNR 2525M12"
+    expected:
+      group: "Державки"
+      holder_code: "PCLNR 2525M12"
+      confidence: "high"
+
+  - query: "метчик М8х1.25"
+    expected:
+      group: "Метчики"
+      thread: "М8х1.25"
+      confidence: "high"
+
+  - query: "цанга ER32"
+    expected:
+      group: "Оснастка/Цанги"
+      er_code: "ER32"
+      confidence: "low"
+
+  - query: "набор сверл по металлу"
+    expected:
+      group: "Сверла"
+      material: "сталь"
+      confidence: "high"
+
+  - query: "корпус фрезы с сменными пластинами"
+    expected:
+      group: "Фрезы"
+      subtype: "корпус"
+      construction: "сменные_пластины"
+      confidence: "high"
+
+  - query: "набор пластин CNMG 120408"
+    expected:
+      group: "Пластины"
+      insert_code: "CNMG 120408"
+      confidence: "high"
+
+  - query: "хвостовик фрезы BT40"
+    expected:
+      group: "Фрезы"
+      subtype: "хвостовик"
+      taper: "BT40"
+      confidence: "high"
+
+  - query: "винт для прижима пластины"
+    expected:
+      group: "Оснастка/Комплектующие"
+      confidence: "high"
+
+  - query: "фреза дисковая диаметр 100 ширина 10"
+    expected:
+      group: "Фрезы"
+      subtype: "дисковая"
+      diameter: 100
+      width: 10
+      confidence: "high"
+
+  - query: "фреза фасковая 45 градусов"
+    expected:
+      group: "Фрезы"
+      subtype: "фасковая"
+      confidence: "high"
+
+  - query: "расточная головка под пластину"
+    expected:
+      group: "Сверла"
+      subtype: "расточная_головка"
+      insert_fit: true
+      confidence: "high"
+
+  - query: "раскаточный метчик М10"
+    expected:
+      group: "Метчики"
+      subtype: "раскаточный"
+      thread: "М10"
+      confidence: "high"
+
+  - query: "наружная державка для пластины WNMG"
+    expected:
+      group: "Державки"
+      subtype: "наружная"
+      insert_fit: true
+      confidence: "high"
+
+  - query: "внутренняя державка S25T-PCLNR12"
+    expected:
+      group: "Державки"
+      subtype: "внутренняя"
+      holder_code: "S25T-PCLNR12"
+      confidence: "high"
+
+  - query: "оправка BT40 под фрезу 50мм"
+    expected:
+      group: "Оснастка/Держатели"
+      taper: "BT40"
+      diameter: 50
+      confidence: "high"
+
+  - query: "патрон ER32 с гаечной"
+    expected:
+      group: "Оснастка/Патроны"
+      er_code: "ER32"
+      confidence: "high"
+
+  - query: "штангенциркуль 150мм"
+    expected:
+      group: "Измерительный инструмент"
+      subtype: "штанген"
+      length: 150
+      confidence: "high"
+
+  - query: "диск пильный 230х2.2х22.2"
+    expected:
+      group: "Пилы"
+      subtype: "дисковая"
+      diameter: 230
+      width: 2.2
+      bore: 22.2
+      confidence: "high"
+
+  - query: "CNMG 120408"
+    expected:
+      group: "Пластины"
+      insert_code: "CNMG 120408"
+      confidence: "medium"
+
+  - query: "PCLNR 2525M12"
+    expected:
+      group: "Державки"
+      holder_code: "PCLNR 2525M12"
+      confidence: "medium"
+
+  - query: "ER32"
+    expected:
+      group: "Оснастка/Цанги"
+      er_code: "ER32"
+      confidence: "low"
+
+  - query: "М8х1.25"
+    expected:
+      group: "Метчики"
+      thread: "М8х1.25"
+      confidence: "medium"
+
+  - query: "фрезерная по алюминию"
+    expected:
+      group: "Фрезы"
+      material: "алюминий"
+      confidence: "low"
+
+  - query: "сверлильная по стали"
+    expected:
+      group: "Сверла"
+      material: "сталь"
+      confidence: "low"
+
+  - query: "точильная пластина"
+    expected:
+      group: "Пластины"
+      purpose: "точение"
+      confidence: "medium"
+
+  - query: "набор резецов"
+    expected:
+      group: "Державки"
+      confidence: "low"
+
+  - query: "что-то непонятное"
+    expected:
+      group: null
+      confidence: "none"

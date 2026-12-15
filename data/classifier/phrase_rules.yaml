@@ -1,0 +1,89 @@
+modifier_phrases:
+  - id: "mod_brazed"
+    pattern: '\b(с|со)\s+(напайн\w+|н/п)\s+(пластин\w+|вставк\w+)'
+    attr: {construction: "напайные"}
+  - id: "mod_indexable"
+    pattern: '\b(с|со)\s+(сменн\w+|механическ\w+)\s+(пластин\w+|головк\w+)'
+    attr: {construction: "сменные_пластины"}
+  - id: "mod_bare_inserts"
+    pattern: '\b(с|со|под|для)\s+(пластин\w+|вставк\w+)'
+    attr: {insert_fit: true}
+  - id: "mod_purpose"
+    pattern: '\bдля\s+(точени\w+|фрезерован\w+|сверлени\w+|растачиван\w+|резьб\w+|нарезки\s+резьбы)'
+    attr_from_group1: "purpose"
+  - id: "mod_by_material"
+    pattern: '\b(по|на)\s+(алюмини\w+|сталь\w+|нержав\w+|чугун\w+|титан\w+|жаропроч\w+|твердосплав\w+)'
+    attr_from_group1: "material"
+  - id: "mod_coating"
+    pattern: '\b(покрыт\w+|покрыти\w+)\s+(\w+)'
+    attr_from_group2: "coating"
+  - id: "mod_radius"
+    pattern: '\b(радиус|р)\s*[=:]\s*(\d+(?:[.,]\d+)?)'
+    attr_from_group2: "radius"
+  - id: "mod_width"
+    pattern: '\b(ширина|ш)\s*[=:]\s*(\d+(?:[.,]\d+)?)'
+    attr_from_group2: "width"
+  - id: "mod_length"
+    pattern: '\b(длина|л)\s*[=:]\s*(\d+(?:[.,]\d+)?)'
+    attr_from_group2: "length"
+  - id: "mod_diameter"
+    pattern: '\b(диаметр|д|d|ø|ф)\s*[=:]\s*(\d+(?:[.,]\d+)?)'
+    attr_from_group2: "diameter"
+
+category_phrases:
+  - id: "cat_endmill"
+    pattern: '\b(концев\w+\s+фрез\w+|фрез\w+\s+концев\w+)'
+    group: "Фрезы"
+    attr: {subtype: "концевая"}
+  - id: "cat_sidemill"
+    pattern: '\b(фрез\w+\s+(трех|двух)сторонн\w+|(трех|двух)сторонн\w+\s+фрез\w+)'
+    group: "Фрезы"
+    attr: {subtype: "дисковая_трехсторонняя"}
+  - id: "cat_disc"
+    pattern: '\b(дисков\w+\s+фрез\w+|фрез\w+\s+дисков\w+)'
+    group: "Фрезы"
+    attr: {subtype: "дисковая"}
+  - id: "cat_face_mill"
+    pattern: '\b(торцев\w+\s+фрез\w+|фрез\w+\s+торцев\w+|насадн\w+\s+фрез\w+)'
+    group: "Фрезы"
+    attr: {subtype: "торцевая"}
+  - id: "cat_boring"
+    pattern: '\b(расточн\w+\s+головк\w+|головк\w+\s+расточн\w+|борштанг)'
+    group: "Сверла"
+    attr: {subtype: "расточная_головка"}
+  - id: "cat_thread_mill"
+    pattern: '\b(резьбофрез\w+|фрез\w+\s+резьб\w+)'
+    group: "Фрезы"
+    attr: {subtype: "резьбофреза"}
+  - id: "cat_slot_mill"
+    pattern: '\b(паз\w+\s+фрез\w+|фрез\w+\s+паз\w+)'
+    group: "Фрезы"
+    attr: {subtype: "пазовая"}
+  - id: "cat_chamfer"
+    pattern: '\b(фаск\w+\s+фрез\w+|фрез\w+\s+фаск\w+|фрез\w+\s+х\w+\s+фаска)'
+    group: "Фрезы"
+    attr: {subtype: "фасковая"}
+  - id: "cat_tap"
+    pattern: '\b(метч\w+\s+резьб\w+|резьб\w+\s+метч\w+|машинн\w+\s+метч\w+)'
+    group: "Метчики"
+    attr: {subtype: "машинный"}
+  - id: "cat_forming_tap"
+    pattern: '\b(раскатн\w+\s+метч\w+|метч\w+\s+раскатн\w+)'
+    group: "Метчики"
+    attr: {subtype: "раскаточный"}
+  - id: "cat_holder_external"
+    pattern: '\b(наружн\w+\s+держав\w+|держав\w+\s+наружн\w+)'
+    group: "Державки"
+    attr: {subtype: "наружная"}
+  - id: "cat_holder_internal"
+    pattern: '\b(внутренн\w+\s+держав\w+|держав\w+\s+внутренн\w+|борштанг)'
+    group: "Державки"
+    attr: {subtype: "внутренняя"}
+  - id: "cat_holder_grooving"
+    pattern: '\b(канавочн\w+\s+держав\w+|держав\w+\s+канавочн\w+|отрезн\w+\s+держав\w+)'
+    group: "Державки"
+    attr: {subtype: "канавочная"}
+  - id: "cat_holder_threading"
+    pattern: '\b(резьбов\w+\s+держав\w+|держав\w+\s+резьбов\w+)'
+    group: "Державки"
+    attr: {subtype: "резьбовая"}

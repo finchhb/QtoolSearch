@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "gbrain": {
+      "command": "bunx",
+      "args": [
+        "github:garrytan/gbrain#stable",
+        "mcp",
+        "serve"
+      ],
+      "env": {
+        "GBRAIN_DIR": "${workspaceFolder}/.gbrain",
+        "GBRAIN_NO_TELEMETRY": "1"
+      },
+      "description": "GBrain external agent memory - shared, cited Markdown memory across projects and agents"
+    }
+  }
+}
