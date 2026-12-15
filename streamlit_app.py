@@ -741,7 +741,7 @@ def render_single_result(result: Dict[str, Any]):
     if query_text:
         col_q_copy, _ = st.columns([1, 6])
         with col_q_copy:
-            copy_button(query_text, copy_key="copy_query_single", copy_label="Запрос")
+            copy_button(query_text, key="copy_query_single", label="Запрос")
 
     # ISO group selection for unknown grade
     if result.get("needs_iso_selection") and result.get("base_code"):
@@ -783,7 +783,7 @@ def render_single_result(result: Dict[str, Any]):
     answer_text = "\n".join(answer_lines)
     col_a_copy, _ = st.columns([1, 6])
     with col_a_copy:
-        copy_button(answer_text, copy_key="copy_answer_single", copy_label="Ответ")
+        copy_button(answer_text, key="copy_answer_single", label="Ответ")
 
 
 def render_batch_results(data: Dict[str, Any]):
