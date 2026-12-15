@@ -242,6 +242,9 @@ def _run_single_search(query_text: str, eng: ToolAdvisorEngine, insert_prefixes:
         # Категория берётся из листа классификатора (category_names), если есть —
         # иначе через resolve_category от family. Это позволяет различать
         # turning_insert и threading_insert для группы «Пластины».
+        # Если классификатор не определил группу, но есть код пластины — считаем вставкой
+        if q.family is None and q.insert_code:
+            q.family = "insert"
         resolved_category = None
         if q.category_target and q.category_target.root_group_key and q.category_target.leaf_key:
             _leaf_info = classifier_config.config.get_leaf_info(
@@ -251,10 +254,21 @@ def _run_single_search(query_text: str, eng: ToolAdvisorEngine, insert_prefixes:
                 resolved_category = _leaf_info["category_names"][0]
         if not resolved_category:
             resolved_category = resolve_category(q.family) or "turning_insert"
+        a = q.attrs
         search_result = eng.search_engine.search(
             category=resolved_category,
             text_query=q.text,
-            insert_iso_code=q.attrs.get("thread_insert_code") or q.attrs.get("insert_iso_code"),
+            insert_iso_code=q.insert_code or q.attrs.get("thread_insert_code") or q.attrs.get("insert_iso_code"),
+            insert_shape=a.get("insert_shape"),
+            clearance_angle=a.get("clearance_angle"),
+            size_code=a.get("size_code"),
+            corner_radius_mm=a.get("corner_radius_mm"),
+            chipbreaker=a.get("chipbreaker"),
+            grade=a.get("grade"),
+            coating=a.get("coating"),
+            brand=q.brand,
+            iso_group=a.get("iso_group"),
+            operation=a.get("operation"),
             limit=limit,
             active_source=active_source,
         )
@@ -322,6 +336,9 @@ def _run_batch_queries(queries: List[str], eng: ToolAdvisorEngine, insert_prefix
             if site_engine and active_source == "qtool":
                 search_result = site_engine.search(query_text, limit=limit)
             else:
+                # Если классификатор не определил группу, но есть код пластины — считаем вставкой
+                if q.family is None and q.insert_code:
+                    q.family = "insert"
                 resolved_category = None
                 if q.category_target and q.category_target.root_group_key and q.category_target.leaf_key:
                     _leaf_info = classifier_config.config.get_leaf_info(
@@ -331,10 +348,21 @@ def _run_batch_queries(queries: List[str], eng: ToolAdvisorEngine, insert_prefix
                         resolved_category = _leaf_info["category_names"][0]
                 if not resolved_category:
                     resolved_category = resolve_category(q.family) or "turning_insert"
+                a = q.attrs
                 search_result = eng.search_engine.search(
                     category=resolved_category,
                     text_query=q.text,
-                    insert_iso_code=q.attrs.get("thread_insert_code") or q.attrs.get("insert_iso_code"),
+                    insert_iso_code=q.insert_code or q.attrs.get("thread_insert_code") or q.attrs.get("insert_iso_code"),
+                    insert_shape=a.get("insert_shape"),
+                    clearance_angle=a.get("clearance_angle"),
+                    size_code=a.get("size_code"),
+                    corner_radius_mm=a.get("corner_radius_mm"),
+                    chipbreaker=a.get("chipbreaker"),
+                    grade=a.get("grade"),
+                    coating=a.get("coating"),
+                    brand=q.brand,
+                    iso_group=a.get("iso_group"),
+                    operation=a.get("operation"),
                     limit=limit,
                     active_source=active_source,
                 )

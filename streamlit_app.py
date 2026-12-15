@@ -647,11 +647,34 @@ def refine_search(base_code: str, iso_group: str, results_container: dict = None
 
 
 def copy_button(text: str, key: str, label: str = "Позицию"):
-    """Render a copy button that copies text to clipboard via Streamlit."""
-    if st.button(f"📋 {label}", key=key, use_container_width=False):
-        st.session_state["_copy_text"] = text
-        st.session_state["_copy_key"] = key
-        st.info(f"✅ Скопировано: {text[:80]}{'...' if len(text) > 80 else ''}")
+    """Render a copy button that copies text to clipboard via browser JS."""
+    import streamlit.components.v1 as components
+    # Экранируем обратные кавычки и ${ для вставки в шаблонную строку JS
+    safe_text = text.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
+    btn_id = f"copy-btn-{key}"
+    html = f"""
+    <button id="{btn_id}" 
+            style="border:1px solid #d1d5db;background:transparent;color:#6b7280;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:12px;display:inline-flex;align-items:center;gap:4px;">
+      📋 <span>{label}</span>
+    </button>
+    <script>
+    (function() {{
+      const btn = document.getElementById('{btn_id}');
+      if (!btn) return;
+      btn.onclick = function() {{
+        navigator.clipboard.writeText(`{safe_text}`).then(function() {{
+          const span = btn.querySelector('span');
+          if (span) {{ span.textContent = 'Скопировано!'; span.style.color = '#16a34a'; }}
+          setTimeout(function() {{ if (span) {{ span.textContent = '{label}'; span.style.color = '#6b7280'; }} }}, 1200);
+        }}, function() {{
+          const span = btn.querySelector('span');
+          if (span) {{ span.textContent = 'Ошибка'; span.style.color = '#dc2626'; }}
+        }});
+      }};
+    }})();
+    </script>
+    """
+    components.html(html, height=32)
 
 
 def render_product_card(p: Dict[str, Any], copy_key: str, copy_label: str = "Позицию",
