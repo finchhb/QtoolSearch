@@ -1802,6 +1802,17 @@ class CatalogSearchEngine:
             if self._enable_cache:
                 self._get_request_cache()[cache_key] = result
             return result
+        # Rule 1b: артикул сайта найден внутри текста запроса —
+        # если однозначно определяет одну позицию, выводим только её
+        if q.article_number and not q._id_only:
+            id_result = self._search_by_id(q.article_number, limit=1)
+            if id_result["total_found"] == 1:
+                if self._enable_cache:
+                    self._get_request_cache()[cache_key] = id_result
+                return id_result
+            # Артикул не найден в каталоге — сбрасываем, чтобы не убил
+            # выдачу жёстким фильтром «артикул сайта» в _filters
+            q.article_number = None
         if q.insert_code:
             q.insert_code = self._canonical_insert_code(q.insert_code)
         if q.compat_insert:
