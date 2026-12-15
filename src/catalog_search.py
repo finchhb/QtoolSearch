@@ -248,6 +248,11 @@ def holder_code_from_text(text: str) -> Optional[str]:
     # Добавляем '/' в токены для поддержки кодов вроде SCLCR/L-09
     toks = re.findall(r"[A-Za-zА-Яа-яЁё0-9/-]+", text or "")
     for i, tok in enumerate(toks):
+        # Чисто кириллические слова («державка», «хвост») после homoglyph_latin
+        # не должны становиться фиктивными кодами державок (хвост -> XBOCT16).
+        # Настоящий код содержит латиницу, цифры или смешанные омоглифы.
+        if tok and not any(ch.isdigit() or ("A" <= ch.upper() <= "Z") for ch in tok):
+            continue
         letters = homoglyph_latin(tok)
         if any(ch.isalpha() and not ("A" <= ch.upper() <= "Z") for ch in letters):
             continue
@@ -467,14 +472,18 @@ class Query:
         }
         
         # Use v3 category_target.root_group_key for family mapping (Latin keys)
+        # Известные внутренние ключи семейств: всё, что не входит в набор (например,
+        # русская группа без маппинга), считаем неопознанным и отдаём keyword-фолбэку ниже.
+        _known_families = {"insert", "drill", "mill", "holder", "accessory", "tap",
+                           "reamer", "countersink", "die", "saw", "measuring"}
         if v3_result.category_target and v3_result.category_target.root_group_key:
             group_key = v3_result.category_target.root_group_key
             mapped = group_to_family.get(group_key, group_key.lower())
-            self.family = mapped
+            self.family = mapped if mapped in _known_families else None
         elif v3_result.group:
             # Fallback to old group
             mapped = group_to_family.get(v3_result.group, v3_result.group.lower())
-            self.family = mapped
+            self.family = mapped if mapped in _known_families else None
         
         # Correction: "патрон для метчика" should be tap family, not accessory
         if self.family == "accessory" and "метчик" in self.text.lower():
@@ -711,15 +720,15 @@ class Query:
                 self.family = "insert"
                 break
         if self.family in (None, "holder"):
-            # без варианта «неверная раскладка»: русские слова превращаются в латинский
-            # набор, который иначе склеивается с сечением в ложный код державки
-            for v in query_variants(code_text)[:3]:
-                code = holder_code_from_text(v)
-                if code:
-                    self.holder_code = code
-                    if self.family is None:
-                        self.family = "holder"
-                    break
+            # Только базовый текст: варианты query_variants (омоглифы, раскладка,
+            # побуквенная транслитерация) превращают русские слова («хвост» -> XBOCT)
+            # в ложные коды державок. homoglyph_latin внутри holder_code_from_text
+            # уже обрабатывает смешанные коды типа MCВNR, которые пишутся в base.
+            code = holder_code_from_text(code_text)
+            if code:
+                self.holder_code = code
+                if self.family is None:
+                    self.family = "holder"
 
         # «пластина под державку» без кода: подбирать не под что, просим код державки.
         if self.family == "insert" and not self.insert_code and _RE_HOLDER_MENTION.search(self.text):
@@ -1416,24 +1425,23 @@ class CatalogSearchEngine:
                 def url_prefix_filter(it):
                     url = it.get("url") or it.get("qtool_url") or ""
                     # Check if URL looks like a real catalog URL (contains /frezy/, /derzhavki/, etc.)
-                    # If it's a mock URL like https://qtool.ru/item/..., fall back to category matching
+                    # If it's a mock URL like https://qtool.ru/item/... or a search URL
+                    # (https://qtool.ru/search/?q=...), fall back to category matching
                     is_catalog_url = any(prefix.strip('/') in url for prefix in url_prefixes) or \
                                     any(prefix.strip('/') in url for prefix in exclude_prefixes)
                     if not is_catalog_url:
-                        # Mock URL or no URL - use category matching instead
+                        # Mock/search URL or no URL - use category matching instead
                         cat = it.get("category", "")
                         # Check if item category matches leaf category_names
                         if category_names:
                             return cat in category_names
-                        # Fallback to URL path component matching
-                        leaf_url_parts = []
-                        for prefix in url_prefixes:
-                            parts = [p for p in prefix.strip('/').split('/') if p]
-                            if len(parts) >= 2:
-                                leaf_url_parts.extend(parts[-2:])  # e.g., frezy, frezy-trekhstoronnie-...
-                        # Simple category name matching
-                        return any(part in cat for part in leaf_url_parts) if leaf_url_parts else True
-                    
+                        # Лист не задал category_names, а URL не содержит секцию каталога:
+                        # секцию определить не удалось — не исключаем пункт. Раньше здесь
+                        # стояла эвристика по частям URL-префикса («plastiny» in «turning_insert»),
+                        # которая отбрасывала ВСЕ пункты, запускала каскад ослаблений фильтров
+                        # и ломала выдачу (пустые результаты, лишние товары в топе).
+                        return True
+
                     # Real catalog URL - strict prefix matching
                     included = any(url.startswith(prefix) for prefix in url_prefixes)
                     excluded = any(url.startswith(prefix) for prefix in exclude_prefixes)
@@ -2011,7 +2019,11 @@ class CatalogSearchEngine:
         a = q.attrs
         if fam == "drill" and a.get("material"):
             want_material = str(a["material"]).strip()
-            pool = [it for it in pool if self._same_text(it.get("attrs", {}).get("material"), want_material)]
+            # позиции без указанного материала не противоречат запросу — оставляем их,
+            # иначе пул, где материал не заполнен, обнулялся бы целиком
+            pool = [it for it in pool
+                    if not (it.get("attrs") or {}).get("material")
+                    or self._same_text(it["attrs"]["material"], want_material)]
         filters = self._filters(q, fam)
         hard = [(n, f) for n, is_hard, f in filters if is_hard]
         soft = [(n, f) for n, is_hard, f in filters if not is_hard]
@@ -2047,21 +2059,40 @@ class CatalogSearchEngine:
                 availability = "нет в наличии — показаны позиции под заказ"
         nearest = []
         if not results and fam == "mill" and q.compat_insert and q.attrs.get("diameter_mm"):
-            # для корпусов под пластину ближайший диаметр полезнее, чем ослабление совместимости
+            # для корпусов фрез под пластину ближайший диаметр полезнее ослабления совместимости
             guard = [f for n, f in hard if n != "диаметр"] + [f for n, f in soft]
             nearest = self._nearest_diameter(pool, q.attrs["diameter_mm"], fam, q, limit, guard)
             if nearest:
                 relaxed.append(f"точного диаметра нет — показан ближайший к {fmt_num(q.attrs['diameter_mm'])} мм")
                 results = nearest
+        if not results and fam in ("drill", "mill", "reamer", "countersink", "saw") and q.attrs.get("diameter_mm"):
+            # при точном промахе по диаметру показываем ближайшие размеры,
+            # а не ослабляем фильтр диаметра до уровня «частичное»
+            guard = [f for n, f in hard if n != "диаметр"] + [f for n, f in soft]
+            nearest = self._nearest_diameter(pool, q.attrs["diameter_mm"], fam, q, limit, guard)
+            if nearest:
+                relaxed.append(f"точного диаметра нет — показаны ближайшие к {fmt_num(q.attrs['diameter_mm'])} мм")
+                results = nearest
         if not results:
             active_soft = list(soft)
             active_hard = list(hard)
+            # «под пластину» проверяет совместимость отверстия пластины и державки —
+            # ослабление показывает несовместимые инструменты, поэтому не релаксируем.
+            _NON_RELAXABLE = {"под пластину"}
             for _ in range(len(soft) + len(hard)):
                 if active_soft:
                     name, _ = active_soft.pop()
                     relaxed.append(f"ослаблен фильтр «{name}»")
                 elif active_hard and len(active_hard) > 1:
-                    name, _ = active_hard.pop()
+                    # выбрать жесткий фильтр к удалению, пропуская нерелаксируемый
+                    idx = None
+                    for i in range(len(active_hard) - 1, -1, -1):
+                        if active_hard[i][0] not in _NON_RELAXABLE:
+                            idx = i
+                            break
+                    if idx is None:
+                        break  # остался только «под пластину» — не релаксируем
+                    name, _ = active_hard.pop(idx)
                     relaxed.append(f"ослаблен фильтр «{name}»")
                 else:
                     break
@@ -2076,11 +2107,6 @@ class CatalogSearchEngine:
         code_level = 0
         if q.insert_code or q.holder_code:
             code_level = max((self._code_match(it, q.insert_code or q.holder_code or "")[0] for it, _ in results), default=0)
-        if not results and fam in ("drill", "mill", "reamer", "countersink", "saw") and q.attrs.get("diameter_mm"):
-            nearest = self._nearest_diameter(pool, q.attrs["diameter_mm"], fam, q, limit)
-            if nearest:
-                relaxed.append(f"точного диаметра нет — показаны ближайшие к {fmt_num(q.attrs['diameter_mm'])} мм")
-                results = nearest
 
         level = "точное"
         if nearest:

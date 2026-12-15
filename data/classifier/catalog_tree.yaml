@@ -131,7 +131,7 @@ catalog_tree:
         name: "Державки для внутреннего точения"
         url_prefixes: ["/derzhavki/derzhavki-dlya-vnutrennego-tocheniya/"]
         category_names: ["holder_internal"]
-        triggers: ["расточная державка", "державка расточная", "внутренняя державка", "державка внутр", "борштанг"]
+        triggers: ["хвост", "расточная державка", "державка расточная", "внутренняя державка", "державка внутр", "борштанг"]
         default_attrs: {kind: "internal", shank_round: true}
         clarification_hints: ["Уточните код державки (SCLCR, PCLNR и т.д.)", "Уточните диаметр хвоста (16, 20, 25, 32, 40)", "Уточните размер пластины (06, 09, 12)"]
       kanavochnye:
@@ -241,7 +241,7 @@ catalog_tree:
       vtulki:
         name: "Втулки переходные"
         url_prefixes: ["/osnastka/vtulki-perehodnye/"]
-        triggers: ["втулка переходная", "переходник морзе", "втулка морзе"]
+        triggers: ["втулка", "втулка переходная", "переходник морзе", "втулка морзе"]
         default_attrs: {}
         clarification_hints: ["Уточните Морзе (например 2/1, 3/2)", "Уточните наличие лапки"]
       kulachki:
